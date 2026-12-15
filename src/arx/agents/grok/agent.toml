@@ -1,0 +1,19 @@
+# xAI's Grok CLI (Grok Build), signed in with a SuperGrok subscription (`arx login grok <name>`) or
+# an xAI API key in XAI_API_KEY.
+title = "Grok"
+# Subscription traffic goes to the CLI chat proxy (2026-09-21, grok 1.0.40) and the sign-in's own
+# refresh to auth.x.ai, its OIDC issuer; an API key's traffic goes to api.x.ai (2026-11-20, grok
+# 1.0.70).
+hosts = ["cli-chat-proxy.grok.com", "auth.x.ai", "api.x.ai"]
+transcript = "grok"
+credential = "grok"
+sessions = [".grok", ".arx/grok-session"]
+api_key_env = ["XAI_API_KEY"]
+secrets = [".grok/auth.json", ".arx/grok-sign-in"]
+
+[env]
+GROK_DISABLE_AUTOUPDATER = "1"
+# Product analytics, usage metrics and crash reports: a run's proxy would refuse them anyway.
+GROK_TELEMETRY_ENABLED = "false"
+DISABLE_TELEMETRY = "1"
+DISABLE_ERROR_REPORTING = "1"

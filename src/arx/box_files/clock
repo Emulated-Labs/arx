@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Elapsed and remaining time for this run. Time counts only while the run is up, so an outage of
+# the box never uses up the budget.
+#
+#   clock           a line for people
+#   clock --json    {"elapsed_seconds": ..., "remaining_seconds": ..., "budget_seconds": ...}
+set -euo pipefail
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  printf '%s\n' \
+    "How much of this run's time is used and how much is left." \
+    "" \
+    "  clock          one line: the time used and the time left" \
+    "  clock --json   the same as JSON: elapsed_seconds, remaining_seconds, budget_seconds"
+  exit 0
+fi
+
+budget=$(cat /arx/state/budget_seconds)
+used=$(cat /arx/state/used_seconds 2>/dev/null || echo 0)
+remaining=$(( budget > used ? budget - used : 0 ))
+
+# Seconds are shown in the last ten minutes, so "0h00m" never reads as "no time left".
+format() {
+  if [ "$1" -lt 600 ]; then
+    printf '%dm%02ds' $(( $1 / 60 )) $(( $1 % 60 ))
+  else
+    printf '%dh%02dm' $(( $1 / 3600 )) $(( $1 % 3600 / 60 ))
+  fi
+}
+
+if [ "${1:-}" = "--json" ]; then
+  printf '{"elapsed_seconds": %d, "remaining_seconds": %d, "budget_seconds": %d}\n' \
+    "$used" "$remaining" "$budget"
+else
+  echo "elapsed $(format "$used"), remaining $(format "$remaining") of $(format "$budget")"
+fi

@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# One headless Muse session: `session start` reads the instruction on stdin, `session continue`
+# resumes this run's session with the message on stdin. Exits 79 when there is no session to
+# continue, since `--session-id` with an unknown id starts a new one.
+#
+# The transcript on stdout is the session's own log, followed while Muse runs: Muse's --json stream
+# leaves out the arguments of tool calls and the agent's own messages between them, which its log
+# keeps. Each session writes from where the last one left the log.
+set -euo pipefail
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+mkdir -p "$HOME/.arx"
+prompt="$HOME/.arx/prompt.md"
+cat > "$prompt"
+session_file="$HOME/.arx/muse-session"
+
+# --yolo: no approval prompts and no sandbox of Muse's own (the container is the sandbox).
+flags=(exec --yolo --prompt-file "$prompt")
+[ -n "${ARX_MODEL:-}" ] && flags+=(--model "$ARX_MODEL")
+
+# Web tools are off when the task has no network, as for every agent.
+[ "${ARX_NETWORK_MODE:-public}" != "public" ] && flags+=(--disable-web-tools)
+
+# Muse keeps a session's log in sessions/<year>/<month>/<day>/<id>/session.jsonl; prints nothing
+# until it exists.
+session_log() {
+  find "$HOME/.local/share/muse/sessions" -path "*/$id/session.jsonl" 2> /dev/null \
+    | head -n 1 || true
+}
+
+case "${1:-}" in
+  start)
+    # A session id of our own, so `continue` resumes exactly this session.
+    id=$(cat /proc/sys/kernel/random/uuid)
+    printf '%s\n' "$id" > "$session_file"
+    ;;
+  continue)
+    id=$(cat "$session_file" 2> /dev/null) || exit 79
+    [ -n "$(session_log)" ] || exit 79
+    ;;
+  *)
+    echo "usage: session start|continue" >&2
+    exit 2
+    ;;
+esac
+
+log=$(session_log)
+offset=0
+[ -n "$log" ] && offset=$(stat -c %s "$log")
+
+"$ARX_TOOLS/muse" "${flags[@]}" --session-id "$id" > /dev/null &
+muse=$!
+
+# A stop (the budget running out, `arx pause`) reaches Muse too.
+trap 'kill -TERM "$muse" 2> /dev/null' TERM INT
+
+# A new session's log appears once Muse has started it.
+while [ -z "$log" ] && kill -0 "$muse" 2> /dev/null; do
+  sleep 1
+  log=$(session_log)
+done
+
+# tail ends once Muse has exited and the log is read to its end.
+[ -n "$log" ] && tail -c +$((offset + 1)) --pid="$muse" -f "$log" &
+
+code=0
+wait "$muse" || code=$?
+
+# A stop interrupts the wait above; wait again for Muse itself to end.
+if kill -0 "$muse" 2> /dev/null; then
+  code=0
+  wait "$muse" || code=$?
+fi
+wait
+exit "$code"

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Sign in to Meta with Muse's own device-code flow, into this account's home: open the link it
+# prints and approve the code. On Linux Muse keeps the sign-in in a file here.
+set -euo pipefail
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+"$ARX_TOOLS/muse" login

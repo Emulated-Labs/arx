@@ -1,0 +1,136 @@
+{
+  "name": "compose-golden-1121-0000-abcd",
+  "services": {
+    "main": {
+      "image": "arx-compose-golden-environment:0123",
+      "container_name": "compose-golden-1121-0000-abcd-main",
+      "user": "root",
+      "entrypoint": [
+        "bash",
+        "/arx/bin/supervise.sh"
+      ],
+      "command": [],
+      "environment": {
+        "TASK_SETTING": "on",
+        "DISABLE_AUTOUPDATER": "1",
+        "IS_SANDBOX": "1",
+        "ARX_RUN": "compose-golden-1121-0000-abcd",
+        "ARX_AGENT": "a1",
+        "ARX_AGENT_KIND": "claude-code",
+        "ARX_MODEL": "claude-opus-5-5",
+        "ARX_AGENT_USER": "agent",
+        "ARX_WORKDIR": "/app",
+        "ARX_TOOLS": "/arx/tools",
+        "ARX_NETWORK_MODE": "no-network",
+        "ARX_JUDGE_URL": "https://judge.example.modal.run",
+        "ARX_ARTIFACTS": "[{\"source\": \"/app/model/\", \"exclude\": []}]",
+        "ARX_TASK_TOOLS": "[{\"budget_calls\": 0, \"description\": \"a quick look\", \"kind\": \"evaluate\", \"max_parallel\": 1, \"name\": \"quick\", \"params\": []}]",
+        "ARX_COMPRESS": "0",
+        "ARX_MAX_PARALLEL": "3",
+        "ARX_FINAL": "best-public",
+        "ARX_JUDGE_LOCATION": "modal",
+        "ARX_SUBMIT_AT_END": "0",
+        "HF_HOME": "/arx/models/hf",
+        "HF_HUB_CACHE": "/arx/models/hf/hub",
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "HTTPS_PROXY": "http://proxy:3128",
+        "HTTP_PROXY": "http://proxy:3128",
+        "https_proxy": "http://proxy:3128",
+        "http_proxy": "http://proxy:3128",
+        "NO_PROXY": "judge,localhost,127.0.0.1",
+        "no_proxy": "judge,localhost,127.0.0.1"
+      },
+      "env_file": [
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/secrets.env"
+      ],
+      "volumes": [
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/bin:/arx/bin:ro",
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/state:/arx/state",
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/logs:/arx/logs",
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/home:/arx/home",
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/secrets:/arx/secrets",
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/bin/clock:/usr/local/bin/clock:ro",
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/bin/submit:/usr/local/bin/submit:ro",
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/bin/choose:/usr/local/bin/choose:ro",
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/bin/finish:/usr/local/bin/finish:ro",
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/bin/task-tools/quick:/usr/local/bin/quick:ro",
+        "/srv/arx/tools/agents/claude-code-0123456789ab:/arx/tools:ro",
+        "/srv/arx/models/hf/hub/models--Qwen--Qwen3-4B-Base:/arx/models/hf/hub/models--Qwen--Qwen3-4B-Base:ro"
+      ],
+      "networks": [
+        "default"
+      ],
+      "restart": "unless-stopped",
+      "stop_grace_period": "30s",
+      "shm_size": "16384m",
+      "deploy": {
+        "resources": {
+          "limits": {
+            "cpus": "16.0",
+            "memory": "131072m"
+          },
+          "reservations": {
+            "devices": [
+              {
+                "driver": "nvidia",
+                "device_ids": [
+                  "2"
+                ],
+                "capabilities": [
+                  "gpu"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "working_dir": "/app",
+      "depends_on": {
+        "proxy": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "proxy": {
+      "image": "python:3.12-slim",
+      "container_name": "compose-golden-1121-0000-abcd-proxy",
+      "command": [
+        "python",
+        "-u",
+        "/arx/proxy.py",
+        "--port",
+        "3128",
+        "--allow",
+        "api.anthropic.com",
+        "--allow",
+        "judge.example.modal.run"
+      ],
+      "volumes": [
+        "/srv/arx/runs/compose-golden-1121-0000-abcd/bin/proxy.py:/arx/proxy.py:ro"
+      ],
+      "networks": [
+        "default",
+        "outside"
+      ],
+      "restart": "unless-stopped",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import socket; socket.create_connection(('localhost', 3128), 2).close()"
+        ],
+        "interval": "1s",
+        "timeout": "3s",
+        "retries": 30
+      }
+    }
+  },
+  "networks": {
+    "default": {
+      "internal": true
+    },
+    "outside": {}
+  }
+}

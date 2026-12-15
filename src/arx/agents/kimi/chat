@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Reopen the run's Kimi Code session interactively with every tool off: `chat new "<opening>"` forks
+# the run's session into a new one and answers the opening there first, `chat continue` carries on
+# the chat. The run's configuration (its endpoint and model) came with the copied sessions; the
+# endpoint's proxy token comes from MODAL_PROXY_TOKEN_ID and MODAL_PROXY_TOKEN_SECRET in the shell,
+# joined into its key as in a run.
+set -euo pipefail
+export MODAL_PROXY_TOKEN="$MODAL_PROXY_TOKEN_ID.$MODAL_PROXY_TOKEN_SECRET"
+config="$HOME/.kimi-code/config.toml"
+run_session=$(cat "$HOME/.arx/kimi-session")
+chat_file="$HOME/.arx/kimi-chat-session"
+
+# Words only: the run's [tools] table, which its session wrote last, is replaced by one that allows
+# a single tool and then disables it. The tools stay out of every request, while the conversation
+# keeps the tool calls it holds.
+sed -i '/^\[tools\]$/,$d' "$config"
+printf '[tools]\nenabled = ["Read"]\ndisabled = ["Read"]\n' >> "$config"
+
+case "${1:-}" in
+  new)
+    forked=$("$ARX_TOOLS/kimi" fork "$run_session" --yes)
+    [[ $forked =~ (session_[0-9a-f-]+) ]] || { echo "$forked" >&2; exit 1; }
+    id=${BASH_REMATCH[1]}
+    printf '%s\n' "$id" > "$chat_file"
+    "$ARX_TOOLS/kimi" --session "$id" --prompt "$2"
+    exec "$ARX_TOOLS/kimi" --session "$id"
+    ;;
+  continue)
+    exec "$ARX_TOOLS/kimi" --session "$(cat "$chat_file")"
+    ;;
+  *) echo "usage: chat new <opening> | chat continue" >&2; exit 2 ;;
+esac

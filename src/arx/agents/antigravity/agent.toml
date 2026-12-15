@@ -1,0 +1,28 @@
+# Google's Antigravity CLI (agy), signed in with a Google account's Antigravity plan
+# (`arx login antigravity <name>`) or a Gemini API key in GEMINI_API_KEY.
+title = "Antigravity"
+
+# What agy reached under a Google sign-in, from a logging proxy (2026-11-19, agy 1.5.13): the model
+# API, the account check every session starts with, and the token refresh. It also tries
+# aicode.googleapis.com, play.googleapis.com (telemetry), lh3.googleusercontent.com (the profile
+# picture) and its updater; the proxy refuses them and the run is unaffected. A Gemini API key's
+# requests go to the Gemini API instead (2026-11-20, agy 1.5.13).
+hosts = [
+  "daily-cloudcode-pa.googleapis.com",
+  "www.googleapis.com",
+  "oauth2.googleapis.com",
+  "generativelanguage.googleapis.com",
+]
+transcript = "antigravity"
+credential = "antigravity"
+sessions = [".gemini/antigravity-cli", ".gemini/config", ".arx/agy-session"]
+api_key_env = ["GEMINI_API_KEY"]
+# agy's own log names the signed-in account (its email) in plain text, so it stays with the sign-in.
+secrets = [
+  ".gemini/antigravity-cli/antigravity-oauth-token",
+  ".gemini/antigravity-cli/log",
+  ".arx/agy-sign-in",
+]
+
+[env]
+AGY_CLI_DISABLE_AUTO_UPDATE = "1"

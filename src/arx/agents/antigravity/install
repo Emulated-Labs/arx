@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Google's Antigravity CLI (agy), pinned: the static (musl) Linux build from Google's release
+# bucket, checked against the sha512 its release manifest lists. The manifest only ever names the
+# latest build, so the version, URL and hash live here. agy is a Go binary that verifies TLS
+# against the system's certificates, which a task image may not have, so a CA bundle comes with it.
+set -euo pipefail
+VERSION=1.5.13-5999302598852608
+RELEASES=https://storage.googleapis.com/antigravity-public/antigravity-cli
+
+case "$(uname -m)" in
+  x86_64 | amd64)
+    file=linux-x64-musl/cli_linux_x64_musl.tar.gz
+    sha512=d84889054ba7230b34c1f8107df23a533813352831613712d59b84be0f57ee6d2f4deec338eec1c6094e7ebe4c8de10712f0ede9c889c4c12b95ca3dc2c4f546
+    ;;
+  aarch64 | arm64)
+    file=linux-arm-musl/cli_linux_arm64_musl.tar.gz
+    sha512=0bdb2f2202f25a2d3fa63ac871ed1ad7c5e72b19f63ceca1ec9a5e848859c6110ba05651ee20d1dd012cbf4d50ed16d59e6c7684bc097d7a72484bffb95b17da
+    ;;
+  *) echo "no Antigravity build for $(uname -m)" >&2; exit 1 ;;
+esac
+
+apt-get update -qq && apt-get install -y -qq curl ca-certificates > /dev/null
+archive=/tmp/agy.tar.gz
+curl -fsSL -o "$archive" "$RELEASES/$VERSION/$file"
+echo "$sha512  $archive" | sha512sum -c - > /dev/null
+tar -xzf "$archive" -C /tmp antigravity
+install -m 755 /tmp/antigravity /out/agy
+cp /etc/ssl/certs/ca-certificates.crt /out/ca-certificates.crt
+AGY_CLI_DISABLE_AUTO_UPDATE=1 HOME=/tmp /out/agy --version > /out/VERSION

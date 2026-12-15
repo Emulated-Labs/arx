@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""The agent's choose command: record which submission the agent now considers its best. Its --help
+(help_text) is what the agent reads about choosing, with the run's own result rule. Standard
+library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import textwrap
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+JUDGE_URL = os.environ["ARX_JUDGE_URL"].rstrip("/")
+TOKEN = os.environ["ARX_JUDGE_TOKEN"]
+RUN = os.environ["ARX_RUN"]
+AGENT = os.environ.get("ARX_AGENT", "a1")
+RETRIES = 18
+
+
+def request(method: str, path: str, params: dict[str, str]) -> dict:
+    """One call to the judge, retried for a few minutes while it is unreachable (as `submit`)."""
+    query = urllib.parse.urlencode({"run": RUN, "agent": AGENT, **params})
+    url = f"{JUDGE_URL}{path}?{query}"
+    for attempt in range(RETRIES):
+        judge_request = urllib.request.Request(
+            url,
+            data=b"" if method == "POST" else None,
+            method=method,
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        try:
+            with urllib.request.urlopen(judge_request, timeout=120) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode(errors="replace")[:500]
+            sys.exit(f"the judge refused: {error.code} {detail}")
+        except (urllib.error.URLError, ConnectionError) as error:
+            if attempt == RETRIES - 1:
+                sys.exit(f"could not reach the judge: {getattr(error, 'reason', error)}")
+            time.sleep(10)
+    raise AssertionError("unreachable")
+
+
+def show(choice: dict) -> None:
+    current = choice["current"]
+    if current is None:
+        print("no submission chosen yet")
+    else:
+        label = current.get("label") or "-"
+        print(f"current choice: {current['id']}  {label}  public={current['public']}")
+    for entry in choice["history"]:
+        note = f"  {entry['note']}" if entry["note"] else ""
+        print(f"  {entry['at']}  {entry['id']}{note}")
+
+
+# What choosing decides, by [judge] final, as --help says it.
+RESULTS = {
+    "designated": (
+        "Your latest choice is the result of the run. If you never choose, your submission with "
+        "the best public score counts."
+    ),
+    "best-public": (
+        "Your choices are kept with your scores. The result of the run is your submission with "
+        "the best public score."
+    ),
+    "best-private": (
+        "Your choices are kept with your scores. The result of the run is your submission with "
+        "the best private score."
+    ),
+    "last": (
+        "Your choices are kept with your scores. The result of the run is your last submission."
+    ),
+}
+
+
+def help_text() -> str:
+    """What choose --help tells the agent, with this run's result rule."""
+    about = textwrap.fill(
+        "After each grade, decide which submission you now think is your best overall and choose "
+        "it, even if your choice has not changed. Use everything you know, not just the public "
+        "score. Only a submission that was scored and passed every check can be chosen. "
+        + RESULTS.get(os.environ.get("ARX_FINAL", "best-public"), ""),
+        width=100,
+    )
+    return f"""Mark the submission you now think is your best, and see your choices.
+
+  choose <id> [--note "why"]   make <id> your current choice
+  choose                       show your current choice and every earlier one
+
+{about}"""
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=help_text(),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("id", nargs="?", help="the submission to choose, for example s0012")
+    parser.add_argument("--note", default="", help="why you think it is your best")
+    args = parser.parse_args()
+
+    if args.id is None:
+        choice = request("GET", "/choice", {})
+        show(choice)
+        return
+
+    choice = request("POST", "/choose", {"submission": args.id, "note": args.note})
+    show(choice)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# One headless Claude Code session: `session start` reads the instruction on stdin, `session
+# continue` resumes this directory's latest session with the message on stdin. Stream-json goes to
+# stdout. Exits 79 when there is no session here to continue.
+set -euo pipefail
+
+token="$HOME/.arx/claude-token"
+if [ -s "$token" ]; then
+  export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$token")"
+fi
+
+flags=(-p --dangerously-skip-permissions --output-format stream-json --verbose)
+[ -n "${ARX_MODEL:-}" ] && flags+=(--model "$ARX_MODEL")
+
+# The effort level (low, medium, high, xhigh, max), from ARX_EFFORT in the run's --env-file.
+[ -n "${ARX_EFFORT:-}" ] && flags+=(--effort "$ARX_EFFORT")
+
+# Claude Code stops a Bash call, in the foreground or the background, after 10 minutes at most
+# (a long training job or a wait on a grade, say). Let it run as long as the run has left instead,
+# as the other agents' sessions do: the budget still ends the session.
+[ -n "${ARX_SECONDS_LEFT:-}" ] && export BASH_MAX_TIMEOUT_MS=$(( ARX_SECONDS_LEFT * 1000 ))
+
+# Web search runs on Anthropic's servers, past the run's proxy: off when the task has no network.
+[ "${ARX_NETWORK_MODE:-public}" != "public" ] && flags+=(--disallowedTools WebSearch)
+
+case "${1:-}" in
+  start)
+    exec "$ARX_TOOLS/claude" "${flags[@]}"
+    ;;
+  continue)
+    # Claude Code files sessions under the working directory with every other character a dash.
+    project="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
+    compgen -G "$project/*.jsonl" > /dev/null || exit 79
+    exec "$ARX_TOOLS/claude" --continue "${flags[@]}"
+    ;;
+  *)
+    echo "usage: session start|continue" >&2
+    exit 2
+    ;;
+esac

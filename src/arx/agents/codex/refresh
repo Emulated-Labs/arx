@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Have Codex refresh this account's ChatGPT sign-in now, through its app server's account/read
+# (the documented way to ask the native client to refresh). Prints nothing secret.
+set -euo pipefail
+export CODEX_HOME="$HOME/.codex" SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+exec python3 - "$ARX_TOOLS/bin/codex" <<'PY'
+import json, subprocess, sys
+
+server = subprocess.Popen(
+    [sys.argv[1], "app-server", "-c", 'cli_auth_credentials_store="file"'],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.DEVNULL,
+    text=True,
+)
+
+def call(request_id, method, params):
+    request = {"id": request_id, "method": method, "params": params}
+    server.stdin.write(json.dumps(request) + "\n")
+    server.stdin.flush()
+    for line in server.stdout:
+        message = json.loads(line)
+        if message.get("id") == request_id:
+            if "error" in message:
+                sys.exit(f"codex app-server refused {method}")
+            return message["result"]
+    sys.exit("codex app-server closed before answering")
+
+try:
+    call(1, "initialize", {"clientInfo": {"name": "arx", "version": "1"}})
+    server.stdin.write(json.dumps({"method": "initialized"}) + "\n")
+    account = call(2, "account/read", {"refreshToken": True}).get("account") or {}
+    if account.get("type") != "chatgpt":
+        sys.exit("not signed in to ChatGPT; sign in again")
+    print("refreshed")
+finally:
+    server.kill()
+PY

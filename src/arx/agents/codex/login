@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Sign in to ChatGPT with Codex's own device-code flow, into this account's home: open the link it
+# prints and enter the code. The sign-in is kept in a file here, never in a keychain.
+set -euo pipefail
+export CODEX_HOME="$HOME/.codex" SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+mkdir -p "$CODEX_HOME"
+"$ARX_TOOLS/bin/codex" login --device-auth -c 'cli_auth_credentials_store="file"'
+"$ARX_TOOLS/bin/codex" login status -c 'cli_auth_credentials_store="file"'

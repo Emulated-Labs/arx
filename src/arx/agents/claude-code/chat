@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Reopen the run's Claude Code session interactively, every tool off: `chat new "<opening>"` forks
+# the run's latest session into a new one, `chat continue` carries on the chat.
+set -euo pipefail
+
+token="$HOME/.arx/claude-token"
+if [ -s "$token" ]; then
+  export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$token")"
+fi
+
+# A copied home has not seen this folder or the first-launch screens; answer both up front. A run
+# pulled before arx recorded its working directory has its sessions under another folder: the
+# latest of them is filed under this one, where --continue looks.
+python3 - "$HOME" "$(pwd)" <<'PY'
+import json, pathlib, re, shutil, sys
+home, folder = pathlib.Path(sys.argv[1]), sys.argv[2]
+config_path = home / ".claude.json"
+config = json.loads(config_path.read_text()) if config_path.is_file() else {}
+config["hasCompletedOnboarding"] = True
+config.setdefault("projects", {}).setdefault(folder, {})["hasTrustDialogAccepted"] = True
+config_path.write_text(json.dumps(config, indent=2) + "\n")
+
+projects = home / ".claude" / "projects"
+here = projects / re.sub(r"[^A-Za-z0-9]", "-", folder)
+sessions = sorted(projects.glob("*/*.jsonl"), key=lambda path: path.stat().st_mtime)
+if not list(here.glob("*.jsonl")) and sessions:
+    here.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(sessions[-1], here / sessions[-1].name)
+PY
+
+# Every built-in tool that acts is denied by name, on top of a mode that asks for nothing and so
+# allows nothing. The tools stay defined, since the resumed conversation holds tool calls.
+denied=(Bash Edit Write Read Glob Grep NotebookEdit WebFetch WebSearch Agent Task TodoWrite)
+flags=(--permission-mode dontAsk --disallowedTools "${denied[@]}")
+[ -n "${ARX_MODEL:-}" ] && flags+=(--model "$ARX_MODEL")
+
+# The effort level (low, medium, high, xhigh, max), from ARX_EFFORT in the run's --env-file.
+[ -n "${ARX_EFFORT:-}" ] && flags+=(--effort "$ARX_EFFORT")
+
+latest_session() {
+  # The newest session's id in this folder; after `new`, that is the chat. Named explicitly, since
+  # the interface's --continue passes over the headless sessions a run writes.
+  local folder
+  folder="$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')"
+  find "$folder" -maxdepth 1 -name '*.jsonl' -printf '%T@ %f\n' | sort -n | tail -n 1 \
+    | cut -d ' ' -f 2 | sed 's/\.jsonl$//'
+}
+
+case "${1:-}" in
+  new) exec "$ARX_TOOLS/claude" "${flags[@]}" --resume "$(latest_session)" --fork-session "$2" ;;
+  continue) exec "$ARX_TOOLS/claude" "${flags[@]}" --resume "$(latest_session)" ;;
+  *) echo "usage: chat new <opening> | chat continue" >&2; exit 2 ;;
+esac

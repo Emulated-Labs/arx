@@ -1,0 +1,41 @@
+# A task that reaches every branch of compose.py's main service: a Modal judge, a GPU, a model,
+# a task tool, an image environment and a working directory. Only read by the compose golden test.
+schema_version = "1.4"
+artifacts = [{ source = "/app/model/" }]
+
+[task]
+name = "compose-golden"
+description = "Every branch of the main service."
+
+[agent]
+timeout_sec = 3600
+user = "agent"
+network_mode = "no-network"
+
+[environment]
+cpus = 16
+memory_mb = 131072
+gpus = 1
+gpu_types = ["H100"]
+workdir = "/app"
+
+[environment.env]
+TASK_SETTING = "on"
+
+[verifier]
+timeout_sec = 600
+
+[judge]
+location = "modal"
+max_parallel = 3
+final = "best-public"
+compress = false
+
+[[models]]
+repo = "Qwen/Qwen3-4B-Base"
+revision = "906bfd4b4dc7f14ee4320094d8b41684abff8539"
+
+[[tools]]
+name = "quick"
+kind = "evaluate"
+description = "a quick look"

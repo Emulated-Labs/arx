@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Reopen the run's Muse session interactively with every tool off. Muse resumes a session only in
+# its own interface, which takes no first message, so `chat new "<opening>"` first sends the opening
+# into the session headless, then opens it; `chat continue` opens it again. The chat's home holds a
+# copy of the run's session, so the run's own is never written to.
+set -euo pipefail
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+session=$(cat "$HOME/.arx/muse-session")
+
+# The empty preset offers no tools at all, web search included, and keeps Muse's instructions:
+# words only. Muse's reminder agents, which can nudge the agent back to the task, are off for the
+# opening; its interface has no switch for them. The workspace is trusted, as in the run, so Muse
+# does not stop to ask.
+off=(--preset empty --disable-request-user-input --trust-workspace)
+[ -n "${ARX_MODEL:-}" ] && off+=(--model "$ARX_MODEL")
+
+case "${1:-}" in
+  new)
+    printf '%s\n' "$2" > "$HOME/.arx/chat-opening.md"
+    echo "opening the chat..."
+    "$ARX_TOOLS/muse" exec --session-id "$session" --prompt-file "$HOME/.arx/chat-opening.md" \
+      "${off[@]}" --disable-reminders > /dev/null
+    exec "$ARX_TOOLS/muse" resume "$session" "${off[@]}"
+    ;;
+  continue) exec "$ARX_TOOLS/muse" resume "$session" "${off[@]}" ;;
+  *) echo "usage: chat new <opening> | chat continue" >&2; exit 2 ;;
+esac

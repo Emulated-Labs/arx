@@ -1,0 +1,254 @@
+/* arx tui stylesheet (docs/tui-style.md). One canvas, bg-base; content set in by two columns and one
+ * row of outer padding; a grey ladder for everything secondary; borders one or two steps off the
+ * canvas; colour only where it marks state. Every colour is a theme token. */
+
+Screen {
+    background: $bg-base;
+    color: $text-primary;
+}
+
+/* -- frame: outer padding, and one blank row between header, body and footer -------------- */
+#header-band {
+    height: 1;
+    margin: 1 2 1 2;
+    background: $bg-base;
+}
+#wordmark { width: auto; }
+#crumbs { width: 1fr; padding: 0 0 0 3; text-wrap: nowrap; text-overflow: ellipsis; }
+#residency { width: auto; padding: 0 0 0 2; }
+
+#body { height: 1fr; margin: 0 2; }
+
+/* the rail: a list with section heads, a hairline to its right */
+.nav-rail {
+    width: 24;
+    background: $bg-base;
+    border-right: solid $bg-highlight;
+    padding: 0 1 0 0;
+}
+.section-head {
+    height: 1;
+    margin: 1 0 0 0;
+    text-wrap: nowrap;
+    text-overflow: clip;
+}
+.nav-rail > .section-head:first-child { margin: 0; }
+/* rail items: a bar on the left and a bg-highlight band on the cursor */
+.rail-item {
+    height: 1;
+    padding: 0 1 0 1;
+    border-left: blank;
+    background: $bg-base;
+}
+.rail-label { width: 1fr; color: $gray; text-wrap: nowrap; text-overflow: ellipsis; }
+.rail-key { width: auto; color: $gray-dim; }
+.rail-item:hover { background: $bg-hover; }
+.rail-item:hover .rail-label { color: $text-primary; }
+.rail-item.-active { border-left: vkey $accent-user; }
+.rail-item.-active .rail-label { color: $text-primary; text-style: bold; }
+.rail-item:focus { background: $bg-highlight; border-left: vkey $accent-user; }
+.rail-item:focus .rail-label { color: $text-primary; text-style: bold; }
+.rail-item:focus .rail-key { color: $gray-bright; }
+.rail-pinned { dock: bottom; height: auto; padding: 0; }
+
+#content { height: 1fr; padding: 0 0 0 2; }
+
+/* z: zoom hides the rail and lets the page take the full width */
+Screen.-zoom .nav-rail { display: none; }
+Screen.-zoom #content { padding: 0; }
+#content > * { height: 1fr; }
+
+/* -- footer: key hints on the left, a status on the right --------------------------------- */
+#footer {
+    height: 1;
+    margin: 1 2 1 2;
+    background: $bg-base;
+}
+#footer-keys { width: 1fr; text-wrap: nowrap; text-overflow: clip; }
+#footer-status { width: auto; color: $gray; }
+
+/* -- page furniture ------------------------------------------------------------------------ */
+.toolbar { height: auto; padding: 0 0 1 0; }
+.chip-row { height: auto; padding: 0 0 1 0; color: $gray; }
+.facts { height: auto; padding: 0 0 1 0; color: $gray; }
+.status-strip { height: 1; padding: 0 1; margin: 1 0 0 0; color: $gray; }
+/* errors carry a red rail and red text, no fill */
+.error-panel {
+    height: auto;
+    padding: 0 0 0 2;
+    margin: 0 0 1 0;
+    border-left: heavy $accent-error;
+    color: $accent-error;
+}
+
+/* -- panes: rounded, prompt-border, brighter on focus, a bold title on the border ---------- */
+DataTable {
+    height: 1fr;
+    border: round $prompt-border;
+    border-title-color: $text-primary;
+    border-title-style: bold;
+    border-title-background: $bg-base;
+    border-subtitle-color: $gray;
+    background: $bg-base;
+    padding: 0 1;
+    scrollbar-size-vertical: 1;
+}
+DataTable:focus { border: round $prompt-border-active; }
+DataTable > .datatable--header { background: $bg-base; color: $gray; text-style: none; }
+DataTable > .datatable--cursor { background: $bg-highlight; color: $text-primary; text-style: none; }
+DataTable:focus > .datatable--cursor { background: $bg-visual; color: $text-primary; text-style: bold; }
+DataTable > .datatable--hover { background: $bg-hover; }
+DataTable > .datatable--header-hover { background: $bg-base; }
+
+/* inputs sit in a rounded prompt box, the arrow and frame lighting up on focus */
+.prompt-box {
+    height: 3;
+    border: round $prompt-border;
+    background: $bg-base;
+    padding: 0 1;
+}
+.prompt-box:focus-within { border: round $prompt-border-active; }
+.prompt-arrow { width: 2; height: 1; color: $gray-dim; }
+.prompt-box:focus-within .prompt-arrow { color: $accent-user; }
+.prompt-box Input { width: 1fr; height: 1; border: none; padding: 0; background: $bg-base; }
+.prompt-box Input:focus { border: none; }
+Input { background: $bg-base; color: $text-primary; }
+Input > .input--placeholder { color: $gray; text-style: none; }
+Input > .input--cursor { background: $text-primary; color: $bg-base; }
+.filter-bar { height: 3; margin: 0 0 1 0; }
+.filter-bar .prompt-box { width: 1fr; }
+.filter-bar .chips { width: auto; height: 3; content-align: left middle; padding: 0 0 0 2; }
+
+/* raw output: the bg-dark panel under primary text */
+RichLog {
+    height: 1fr;
+    border: round $prompt-border;
+    border-title-color: $text-primary;
+    border-title-style: bold;
+    border-title-background: $bg-dark;
+    background: $bg-dark;
+    color: $text-primary;
+    padding: 0 1;
+    scrollbar-size-vertical: 1;
+}
+RichLog:focus { border: round $prompt-border-active; }
+
+/* -- the runs page: runs on top, boxes and judges side by side below ----------------------- */
+#runs-table { height: 1fr; margin: 0 0 1 0; }
+#runs-lower { height: 9; }
+#boxes-table { width: 1fr; height: 9; margin: 0 1 0 0; }
+#judges-table { width: 1fr; height: 9; }
+
+/* -- the run page: facts and the score chart side by side, submissions below --------------- */
+#run-upper { height: auto; }
+#run-facts { width: 1fr; }
+/* The chart's plot fills the box: 10 rows, then the axis, its labels and the caption. */
+.chart-box {
+    width: 52;
+    height: 15;
+    border: round $prompt-border;
+    border-title-color: $text-primary;
+    border-title-style: bold;
+    border-title-background: $bg-base;
+    padding: 0 1;
+    margin: 0 0 1 2;
+    color: $gray;
+}
+
+/* -- the transcript: a document in scrollback columns -------------------------------------- */
+#events {
+    height: 1fr;
+    background: $bg-base;
+    padding: 0 0 0 0;
+    scrollbar-size-vertical: 1;
+    scrollbar-background: $scrollbar-bg;
+    scrollbar-color: $scrollbar-fg;
+}
+.turn { height: auto; }
+/* each entry owns the gap row above it; it carries the selection box's corners */
+.turn-gap { height: 1; }
+.turn.-dense > .turn-gap { display: none; }
+.turn-gap-bottom { height: 1; display: none; }
+.turn.-last > .turn-gap-bottom { display: block; }
+/* the frame's sides are the selection box: blank until selected, so nothing shifts */
+.turn-frame { height: auto; border-left: blank; border-right: blank; }
+.turn.-focused > .turn-frame {
+    border-left: solid $selection-border;
+    border-right: solid $selection-border;
+}
+/* the rail column, then two columns of block padding each side */
+.turn-rail { height: auto; border-left: blank; padding: 0 2 0 2; }
+.turn-rail.-rail-accent-success { border-left: heavy $accent-success; }
+.turn-rail.-rail-accent-error { border-left: heavy $accent-error; }
+.turn-rail.-rail-accent-running { border-left: heavy $accent-running; }
+.turn-rail.-rail-accent-tool { border-left: heavy $accent-tool; }
+.turn-rail.-rail-gray-dim { border-left: heavy $gray-dim; }
+.turn-rail.-rail-warning { border-left: heavy $warning; }
+/* a one-line entry: bg-highlight under the mouse, bg-visual when selected */
+.turn.-oneline .turn-rail:hover { background: $bg-highlight; }
+.turn.-focused.-oneline .turn-rail { background: $bg-visual; }
+.turn.-oneline .turn-rail:hover { pointer: pointer; }
+.turn-head { height: auto; }
+.turn-marker { width: 2; height: auto; }
+.turn-title { width: 1fr; height: auto; }
+.turn-clock { width: auto; height: 1; padding: 0 0 0 2; }
+/* a body sits under the bullet after one blank row */
+.turn-body { height: auto; margin: 1 0 0 0; }
+/* the user prompt: a bg-light slab with a blank row above and below its text */
+.turn.-prompt .turn-rail { background: $bg-light; padding: 1 2 1 2; }
+
+/* -- modals: a square gray-dim box, the title bold on its border ---------------------------- */
+ModalScreen { align: center middle; background: $bg-base 50%; }
+.modal {
+    width: 84;
+    max-width: 90%;
+    height: auto;
+    max-height: 88%;
+    background: $bg-base;
+    border: solid $gray-dim;
+    border-title-color: $text-primary;
+    border-title-style: bold;
+    border-title-background: $bg-base;
+    padding: 1 2 0 2;
+}
+.modal.-narrow { width: 64; }
+.modal-help { color: $text-primary; height: auto; }
+.modal-note { color: $gray; height: auto; margin: 1 0 0 0; }
+.modal-footer { color: $gray; height: auto; margin: 1 0 1 0; content-align: center middle; width: 100%; text-align: center; }
+
+/* -- the key help ---------------------------------------------------------------------------- */
+#help-scroll { height: auto; max-height: 40; background: $bg-base; }
+#help-scroll > .section-head { margin: 1 0 0 0; }
+#help-scroll > .section-head.-first { margin: 0; }
+.help-row { height: 1; padding: 0 0 0 2; }
+.help-label { width: 1fr; color: $text-primary; text-wrap: nowrap; text-overflow: ellipsis; }
+.help-key { width: auto; color: $gray; padding: 0 0 0 2; }
+
+/* focus is marked by a border and a selection band, never by tinting a whole pane */
+DataTable:focus, Input:focus, RichLog:focus, VerticalScroll:focus { background-tint: $bg-base 0%; }
+DataTable:focus > .datatable--header, DataTable > .datatable--header-cursor { background: $bg-base; color: $gray; text-style: none; }
+
+/* -- the transcript's scores chip, top right, beside the head ------------------------------- */
+#tx-top { height: auto; }
+#tx-head { width: 1fr; }
+#tx-scores { width: auto; height: 2; padding: 0 0 0 2; text-align: right; color: $gray; }
+
+/* -- the run page's views list and the score modals ------------------------------------------ */
+#views-table { height: 9; margin: 0 0 1 0; }
+.modal.-wide { width: 110; }
+#scores-chart { height: 24; margin: 0 0 1 0; }
+.score-chart { width: 1fr; height: 1fr; }
+#scores-table { height: 12; }
+#submission-scroll { height: auto; max-height: 36; background: $bg-base; }
+#submission-scroll > .section-head { margin: 1 0 0 0; }
+.modal-code {
+    height: auto;
+    margin: 1 0 0 0;
+    padding: 0 1;
+    background: $md-code-bg;
+    color: $md-text;
+}
+
+/* -- the prompt modal: the instruction as markdown, scrolling inside the modal -------------- */
+#prompt-scroll { height: auto; max-height: 34; background: $bg-base; margin: 1 0 0 0; }
+#prompt-source { margin: 0; }

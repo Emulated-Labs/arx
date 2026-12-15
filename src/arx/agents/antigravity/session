@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# One headless Antigravity session: `session start` reads the instruction on stdin, `session
+# continue` resumes this run's conversation with the message on stdin. stream-json goes to stdout.
+# Exits 79 when there is no conversation to continue, and 77 when it ended a session that reached
+# for a web tool on a task without public network.
+#
+# An agy that has ended its turn and waits on background commands it started is ended after a grace
+# period (end_idle_wait), leaving the commands running, and the session exits as a normal end; the
+# next `continue` tells the agent which of them are still running.
+set -euo pipefail
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+adapter=$(dirname "$0")
+mkdir -p "$HOME/.arx"
+prompt=$(cat)
+
+# agy names a conversation itself: the id from its first line is kept here for `continue`. It keeps
+# its conversations and its Google sign-in in its own folder.
+session_file="$HOME/.arx/agy-session"
+store="$HOME/.gemini/antigravity-cli"
+conversations="$store/conversations"
+
+# No approval prompts and no sandbox of agy's own (the container is the sandbox). The settings
+# also have it go on past a plan it would otherwise wait to have reviewed, and never spend paid
+# credits once the plan's quota is used up (the session then fails instead).
+settings='"toolPermission":"always-proceed","artifactReviewPolicy":"always-proceed"'
+settings+=',"allowNonWorkspaceAccess":true,"enableTerminalSandbox":false,"useG1Credits":false'
+
+# Without a Google sign-in, a Gemini API key from the run's --env-file: agy then sends its model
+# requests to the Gemini API.
+if [ -n "${GEMINI_API_KEY:-}" ] && [ ! -f "$store/antigravity-oauth-token" ]; then
+  settings+=',"modelProvider":"gemini"'
+fi
+
+flags=(
+  --output-format stream-json
+  --dangerously-skip-permissions
+  --disable-slash-commands
+  --settings "{$settings}"
+)
+[ -n "${ARX_MODEL:-}" ] && flags+=(--model "$ARX_MODEL")
+
+# The effort level (low, medium, high, xhigh, max), from ARX_EFFORT in the run's --env-file.
+[ -n "${ARX_EFFORT:-}" ] && flags+=(--effort "$ARX_EFFORT")
+
+# A headless agy stops at the budget's end at the latest (end_idle_wait ends a wait sooner).
+[ -n "${ARX_SECONDS_LEFT:-}" ] && flags+=(--print-timeout "${ARX_SECONDS_LEFT}s")
+
+# Every session runs as arx's own main agent, which lives in agy's global agents folder and is
+# named on every session (agy keeps the agent a conversation started with, so it counts at the
+# start). Its prompt says what becomes of a command still running when a turn ends (the five
+# minutes are GRACE_SECONDS below), and to start a long job with setsid: a job a command leaves
+# running with `&` or nohup is ended with the command (seen with agy 1.5.13). On a public task it
+# has the tools agy's default agent has (public-agent.md). Web search runs on Google's
+# servers, past the run's proxy, and no flag or setting turns it off, so on a task without public
+# network its tool list leaves out web search, URL reading, the browser and subagents
+# (local-agent.md); should such a session call one of those tools anyway (an agy that ignores the
+# list), it is ended at once. A tool list names tools as agy's registry does: a name it does not
+# know fails the session, and an agent with no list gets a small default set with web search.
+offline=0
+definition=public-agent.md
+web_tools="search_web|read_url_content|open_browser_url|browser_[a-z_]+"
+web_tool="\"tool_name\":\"($web_tools|invoke_subagent|define_subagent|run_workflow)\""
+if [ "${ARX_NETWORK_MODE:-public}" != "public" ]; then
+  offline=1
+  definition=local-agent.md
+fi
+mkdir -p "$HOME/.gemini/config/agents/arx"
+cp "$adapter/$definition" "$HOME/.gemini/config/agents/arx/agent.md"
+flags+=(--agent arx)
+
+# Background commands left running when arx last ended agy's wait (end_idle_wait), named to the
+# agent once, before the message of the `continue` that follows.
+left_running="$HOME/.arx/agy-left-running"
+
+case "${1:-}" in
+  start)
+    rm -f "$session_file" "$left_running"
+    ;;
+  continue)
+    id=$(cat "$session_file" 2> /dev/null) || exit 79
+    [ -f "$conversations/$id.db" ] || exit 79
+    flags+=(--conversation "$id")
+    if [ -s "$left_running" ]; then
+      prompt="$(cat "$left_running")"$'\n\n'"$prompt"
+      rm -f "$left_running"
+    fi
+    ;;
+  *)
+    echo "usage: session start|continue" >&2
+    exit 2
+    ;;
+esac
+
+# A command run_command has waited on for its WaitMsBeforeAsync (500 to 10000 ms) goes on as a
+# background task, and once its turn has ended a headless agy waits for those tasks, each one that
+# ends starting a turn, up to --print-timeout (agy 1.5.13; its stderr says "root agent idle;
+# waiting up to <time> for <n> background task(s)"). No flag or setting changes that: at the
+# timeout, and when agy exits on its own, it ends the tasks itself; only a signal leaves them
+# running. So an agy that has waited GRACE seconds with no new output is ended, by SIGTERM to agy
+# alone (and SIGKILL 30 seconds later); its tasks run in sessions of their own, which keep running
+# with init as their parent, though their terminal (agy's) is gone. Five minutes leaves a short
+# command (a build, a test run) the time to end and start agy's next turn itself, which keeps its
+# output in the conversation. The environment overrides these times only for tests.
+GRACE_SECONDS="${ARX_AGY_GRACE_SECONDS:-300}"
+POLL_SECONDS="${ARX_AGY_POLL_SECONDS:-15}"
+
+# $waiting exists from agy's wait until its next turn begins (a task that ended, or a message);
+# $output is touched by every line agy writes, and $seen as the guard last looked.
+waiting="$HOME/.arx/agy-waiting"
+output="$HOME/.arx/agy-output"
+seen="$HOME/.arx/agy-seen"
+rm -f "$waiting" "$output"
+
+background_commands() {
+  # The commands still running that process $1 started (its children; a zombie is not), one
+  # "pid <pid>: <command line>" each. A process's state and parent pid follow its command's name,
+  # which is in parentheses and may hold spaces.
+  local stat line rest pid command
+  for stat in /proc/[0-9]*/stat; do
+    { IFS= read -r line < "$stat"; } 2> /dev/null || continue
+    rest=${line##*) }
+    [[ $rest =~ ^([A-Za-z])\ ([0-9]+) ]] || continue
+    [ "${BASH_REMATCH[2]}" = "$1" ] && [ "${BASH_REMATCH[1]}" != Z ] || continue
+    pid=${stat#/proc/}
+    pid=${pid%/stat}
+    command=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2> /dev/null || true)
+    printf 'pid %s: %s\n' "$pid" "${command% }"
+  done
+}
+
+end_idle_wait() {
+  # Ends agy (process $1) once it has waited on its background tasks for GRACE_SECONDS with no new
+  # output, and keeps the commands it leaves running for the next `continue` in $left_running.
+  local quiet=0 written commands
+  touch "$seen"
+  while sleep "$POLL_SECONDS" && kill -0 "$1" 2> /dev/null; do
+    touch "$seen.next"
+    written=$(find "$output" -newer "$seen" -print -quit 2> /dev/null || true)
+    mv -f "$seen.next" "$seen"
+    if [ ! -e "$waiting" ] || [ -n "$written" ]; then
+      quiet=0
+      continue
+    fi
+    quiet=$((quiet + POLL_SECONDS))
+    [ "$quiet" -ge "$GRACE_SECONDS" ] || continue
+
+    commands=$(background_commands "$1")
+    {
+      echo "arx ended your last session: its turn had ended and agy had waited $quiet seconds" \
+        "on background commands. Those commands were left running (agy's notice that its" \
+        "background tasks were stopped does not apply to them), but they are no longer agy's" \
+        "tasks, and their terminal is closed, so writes to it fail. Still running then:"
+      printf '%s\n' "${commands:-none}"
+    } > "$left_running"
+    kill -TERM "$1" 2> /dev/null || return 0
+    for _ in {1..30}; do
+      kill -0 "$1" 2> /dev/null || return 0
+      sleep 1
+    done
+    kill -KILL "$1" 2> /dev/null || true
+    return 0
+  done
+}
+
+# agy writes into pipes this script reads line by line, passing each on: its stream, so the
+# conversation id is caught as it starts and a web tool as it is called, and its stderr, so its
+# wait for background tasks is seen.
+stream="$HOME/.arx/agy-stream"
+errors="$HOME/.arx/agy-errors"
+rm -f "$stream" "$errors"
+mkfifo -m 600 "$stream" "$errors"
+"$ARX_TOOLS/agy" "${flags[@]}" --print="$prompt" < /dev/null > "$stream" 2> "$errors" &
+agy=$!
+
+# A stop (the budget running out, `arx pause`) reaches agy too.
+trap 'kill -TERM "$agy" 2> /dev/null' TERM INT
+
+idle='^root agent idle; waiting'
+while IFS= read -r line || [ -n "$line" ]; do
+  printf '%s\n' "$line" >&2
+  touch "$output"
+  [[ $line =~ $idle ]] && touch "$waiting"
+done < "$errors" &
+stderr_reader=$!
+end_idle_wait "$agy" > /dev/null 2>&1 &
+watcher=$!
+
+# A turn begins with the message (user_input) or with the notice of a task that ended
+# (system_message).
+conversation_id='"conversation_id":"([0-9a-f-]+)"'
+turn_start='"step_type":"(user_input|system_message)"'
+called=""
+while IFS= read -r line || [ -n "$line" ]; do
+  printf '%s\n' "$line"
+  touch "$output"
+  [[ $line =~ $turn_start ]] && rm -f "$waiting"
+  if [ ! -s "$session_file" ] && [[ $line =~ $conversation_id ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}" > "$session_file"
+  fi
+  if [ "$offline" = 1 ] && [ -z "$called" ] && [[ $line =~ $web_tool ]]; then
+    called=${BASH_REMATCH[1]}
+    kill -TERM "$agy" 2> /dev/null || true
+  fi
+done < "$stream"
+
+code=0
+wait "$agy" || code=$?
+
+# A stop interrupts the wait above; wait again for agy itself to end.
+if kill -0 "$agy" 2> /dev/null; then
+  code=0
+  wait "$agy" || code=$?
+fi
+kill "$watcher" 2> /dev/null || true
+wait "$stderr_reader" 2> /dev/null || true
+rm -f "$stream" "$errors" "$waiting" "$output" "$seen" "$seen.next"
+
+if [ -n "$called" ]; then
+  rm -f "$left_running"
+  echo "arx ended the session: it called $called, a web tool this task does not allow" >&2
+  exit 77
+fi
+if [ -s "$left_running" ]; then
+  {
+    echo "arx ended the session: agy had ended its turn and waited $GRACE_SECONDS s or more on" \
+      "background commands, left running:"
+    grep '^pid ' "$left_running" || echo none
+  } >&2
+  exit 0
+fi
+exit "$code"

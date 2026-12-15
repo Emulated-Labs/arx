@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# OpenAI's Codex CLI, pinned: the static Linux build with its helpers (the code-mode host,
+# ripgrep), checked against the release's sha256. Codex verifies TLS against the system's
+# certificates, which a task image may not have, so a CA bundle comes with it.
+set -euo pipefail
+VERSION=0.169.0
+
+case "$(uname -m)" in
+  x86_64 | amd64)
+    target=x86_64-unknown-linux-musl
+    sha256=3b8ed091149cc63a59046b9f094bcfa21cdb4dda15ede441ce369bcee4a71ba0
+    ;;
+  aarch64 | arm64)
+    target=aarch64-unknown-linux-musl
+    sha256=c8d0b4ab2a97c595b70b10412d36d0d5464dcef1e1d3246b073d48017cdf5a4f
+    ;;
+  *) echo "no Codex build for $(uname -m)" >&2; exit 1 ;;
+esac
+
+apt-get update -qq && apt-get install -y -qq curl ca-certificates > /dev/null
+archive=/tmp/codex-package.tar.gz
+curl -fsSL -o "$archive" \
+  "https://github.com/openai/codex/releases/download/rust-v$VERSION/codex-package-$target.tar.gz"
+echo "$sha256  $archive" | sha256sum -c - > /dev/null
+tar -xzf "$archive" -C /out
+cp /etc/ssl/certs/ca-certificates.crt /out/ca-certificates.crt
+/out/bin/codex --version > /out/VERSION

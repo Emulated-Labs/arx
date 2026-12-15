@@ -1,0 +1,28 @@
+# Moonshot's Kimi Code CLI, talking to a Modal endpoint that serves a Kimi model (Kimi K3.1 Pro on
+# Modal's Model APIs) over the OpenAI API: in the run's --env-file, the endpoint's base URL in
+# MODAL_MODEL_API_URL and its proxy token in MODAL_PROXY_TOKEN_ID and MODAL_PROXY_TOKEN_SECRET,
+# which Modal takes joined by a period as a bearer token; the model's name in --model.
+title = "Kimi Code"
+
+# Modal's Model APIs answer at <endpoint>.us-west.modal.direct, and at its inference gateway,
+# inference.us-west.modal.direct (Modal's endpoint guide, 2026-11-20). With an API key and no Kimi
+# sign-in, Kimi Code reaches nothing else that a run needs (2026-11-20, kimi 2.7.2): web search is
+# not offered, and FetchURL fetches from the box, through the proxy.
+hosts = ["*.us-west.modal.direct"]
+transcript = "kimi"
+credential = "none"
+sessions = [".kimi-code", ".arx/kimi-session"]
+api_key_env = ["MODAL_PROXY_TOKEN_ID", "MODAL_PROXY_TOKEN_SECRET"]
+
+[env]
+KIMI_CODE_NO_AUTO_UPDATE = "1"
+KIMI_DISABLE_TELEMETRY = "1"
+
+# Kimi locks a session against a second writer by process id and host name, which a restarted
+# container or a chat on this machine would take for a live holder. A run has one writer at a time.
+KIMI_CODE_SESSION_LOCK = "0"
+
+# KIMI_CODE_LLM_HEADERS_TIMEOUT_MS is left unset. A model request that hangs is already cut off:
+# kimi 2.7.2's HTTP client (undici) waits at most 300 s for an answer's headers and 300 s between
+# parts of a streamed answer, and Kimi tries a step at most 10 times. A shorter wait for the
+# headers would fail requests that a busy endpoint holds in its queue for minutes.

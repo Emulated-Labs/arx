@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Sign in to Google with agy's own flow, into this account's home: open the link it prints, sign
+# in, and paste the code the page shows (or the page's whole URL). With no D-Bus in the container,
+# agy keeps the sign-in in a file here, never in a keychain. Then ask for the plan's usage, which
+# spends no quota, to check the sign-in works.
+set -euo pipefail
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+"$ARX_TOOLS/agy" acp --login
+"$ARX_TOOLS/agy" --print=/usage --output-format json > /dev/null

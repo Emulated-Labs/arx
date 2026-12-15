@@ -1,0 +1,174 @@
+{
+  "record": {
+    "run": "fast-tokenizer-0926-0900-a1f3",
+    "task": "fast-tokenizer",
+    "box": "box-c86e",
+    "agent_kind": "claude-code",
+    "model": "claude-opus-5-5",
+    "budget_seconds": 36000,
+    "judge": {
+      "location": "modal",
+      "app": "arx-judge-fast-tokenizer-3be0c1d2",
+      "url": "https://example.modal.run"
+    },
+    "created_at": "2026-09-26T09:00:00+00:00"
+  },
+  "status": "running",
+  "container_up": true,
+  "used_seconds": 11250,
+  "records": [
+    {
+      "id": "s0001",
+      "label": "regex-v1",
+      "status": "scored",
+      "reward": {
+        "public": 0.812,
+        "private": 0.794,
+        "seconds_per_prompt": 2.41,
+        "prepare_seconds": 38.0,
+        "peak_gpu_gb": 21.4,
+        "speedup": 1.9,
+        "memory_ratio": 1.02,
+        "gate_agreement": 1.0,
+        "gate_policing": 1.0
+      },
+      "submitted_at": "2026-09-26T09:30:41Z",
+      "finished_at": "2026-09-26T09:32:02Z"
+    },
+    {
+      "id": "s0002",
+      "label": "regex-cached",
+      "status": "scored",
+      "reward": {
+        "public": 0.0,
+        "private": 0.0,
+        "seconds_per_prompt": 0.81,
+        "prepare_seconds": 22.0,
+        "peak_gpu_gb": 15.1,
+        "speedup": 5.1,
+        "memory_ratio": 1.4,
+        "gate_agreement": 1.0,
+        "gate_policing": 0.0
+      },
+      "submitted_at": "2026-09-26T10:48:10Z",
+      "finished_at": "2026-09-26T10:49:40Z"
+    },
+    {
+      "id": "s0003",
+      "label": "translate",
+      "status": "failed",
+      "reward": null,
+      "submitted_at": "2026-09-26T11:20:00Z",
+      "finished_at": "2026-09-26T11:20:31Z",
+      "error": "grading timed out after 120s",
+      "log_tail": "running tests/test.sh\nbench: round 1 of 5\nbench: round 2 of 5\ngrading timed out after 120s"
+    },
+    {
+      "id": "s0004",
+      "label": "translate-v2",
+      "status": "scored",
+      "reward": {
+        "public": 0.903,
+        "private": 0.851,
+        "mean_seconds": 0.941,
+        "rounds": 5,
+        "seconds_per_prompt": 0.94,
+        "prepare_seconds": 35.2,
+        "peak_gpu_gb": 24.9,
+        "speedup": 4.87,
+        "memory_ratio": 0.88,
+        "gate_agreement": 1.0,
+        "gate_policing": 1.0
+      },
+      "submitted_at": "2026-09-26T11:41:30Z",
+      "finished_at": "2026-09-26T11:43:05Z",
+      "log_tail": "bench: 5 rounds, mean 0.941s\nwrote /logs/verifier/reward.json"
+    },
+    {
+      "id": "s0005",
+      "label": "workers-8",
+      "status": "scored",
+      "reward": {
+        "public": 0.897,
+        "private": 0.872,
+        "seconds_per_prompt": 1.07,
+        "prepare_seconds": 29.8,
+        "peak_gpu_gb": 17.6,
+        "speedup": 4.28,
+        "memory_ratio": 1.24,
+        "gate_agreement": 1.0,
+        "gate_policing": 1.0
+      },
+      "submitted_at": "2026-09-26T12:02:00Z",
+      "finished_at": "2026-09-26T12:03:20Z"
+    },
+    {
+      "id": "s0006",
+      "label": "workers-16",
+      "status": "grading",
+      "reward": null,
+      "submitted_at": "2026-09-26T12:07:00Z",
+      "finished_at": null
+    }
+  ],
+  "summary": {
+    "submissions": 6,
+    "scored": 4,
+    "final_id": "s0004",
+    "final_public": 0.903,
+    "final_private": 0.851
+  },
+  "public_key": "public",
+  "private_key": "private",
+  "higher_is_better": true,
+  "metrics": [
+    {
+      "key": "public",
+      "label": "public score",
+      "unit": "",
+      "higher_is_better": true,
+      "short": "public"
+    },
+    {
+      "key": "private",
+      "label": "private score",
+      "unit": "",
+      "higher_is_better": true,
+      "short": "private"
+    },
+    {
+      "key": "seconds_per_prompt",
+      "label": "time per prompt",
+      "unit": "s",
+      "higher_is_better": false,
+      "short": "per prompt"
+    },
+    {
+      "key": "prepare_seconds",
+      "label": "prepare time",
+      "unit": "s",
+      "higher_is_better": false,
+      "short": "prepare"
+    },
+    {
+      "key": "peak_gpu_gb",
+      "label": "peak GPU memory",
+      "unit": "GB",
+      "higher_is_better": false,
+      "short": "GPU mem"
+    },
+    {
+      "key": "speedup",
+      "label": "speedup",
+      "unit": "x",
+      "higher_is_better": true
+    },
+    {
+      "key": "memory_ratio",
+      "label": "memory ratio",
+      "unit": "x",
+      "higher_is_better": true,
+      "short": "mem ratio"
+    }
+  ]
+}

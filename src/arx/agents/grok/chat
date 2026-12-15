@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Reopen the run's Grok session interactively with every tool off: `chat new "<opening>"` forks the
+# run's session into a new one, `chat continue` carries on the chat.
+set -euo pipefail
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+
+# X search runs on xAI's servers, and --disable-web-search leaves it on.
+export GROK_BACKEND_SEARCH=0
+run_session=$(cat "$HOME/.arx/grok-session")
+chat_file="$HOME/.arx/grok-chat-session"
+
+# Every tool the run's session was offered is taken out of the chat, web and X search too: words
+# only. Grok keeps a session's tools in sessions/<working directory>/<id>/tool_definitions.json.
+definitions=$(find "$HOME/.grok/sessions" -mindepth 3 -maxdepth 3 \
+  -path "*/$run_session/tool_definitions.json" | head -n 1)
+tools=$(python3 -c '
+import json, sys
+print(",".join(tool["function"]["name"] for tool in json.load(open(sys.argv[1]))))
+' "$definitions")
+flags=(--disable-web-search --disallowed-tools "$tools")
+[ -n "${ARX_MODEL:-}" ] && flags+=(--model "$ARX_MODEL")
+
+case "${1:-}" in
+  new)
+    id=$(cat /proc/sys/kernel/random/uuid)
+    printf '%s\n' "$id" > "$chat_file"
+    exec "$ARX_TOOLS/grok" --resume "$run_session" --fork-session --session-id "$id" \
+      "${flags[@]}" "$2"
+    ;;
+  continue)
+    exec "$ARX_TOOLS/grok" --resume "$(cat "$chat_file")" "${flags[@]}"
+    ;;
+  *) echo "usage: chat new <opening> | chat continue" >&2; exit 2 ;;
+esac

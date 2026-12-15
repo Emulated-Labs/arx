@@ -1,0 +1,280 @@
+#!/usr/bin/env bash
+# One headless Kimi Code session: `session start` reads the instruction on stdin, `session
+# continue` resumes this run's session with the message on stdin. Exits 79 when there is no session
+# to continue, and 77 when it ended a session that reached for a web tool on a task without public
+# network.
+#
+# The transcript on stdout is the session's own record (agents/main/wire.jsonl), followed while
+# Kimi runs: its stream-json leaves out the agent's reasoning and what each model call used, which
+# the record keeps. Each session writes from where the last one left the record.
+#
+# A Kimi that has ended its turn but not exited, with no work of its own left, is ended after a
+# grace period (end_stale_turn), and the session exits as a normal end.
+set -euo pipefail
+mkdir -p "$HOME/.arx"
+prompt=$(cat)
+session_file="$HOME/.arx/kimi-session"
+kimi_home="$HOME/.kimi-code"
+sessions="$kimi_home/sessions"
+
+# The endpoint's OpenAI-compatible base URL and its proxy token (an id and a secret) from the run's
+# --env-file, and the model it serves, by the name its requests give, from --model.
+model="${ARX_MODEL:-}"
+if [ -z "${MODAL_MODEL_API_URL:-}" ] || [ -z "${MODAL_PROXY_TOKEN_ID:-}" ] \
+  || [ -z "${MODAL_PROXY_TOKEN_SECRET:-}" ] || [ -z "$model" ]; then
+  echo "Kimi Code needs MODAL_MODEL_API_URL, MODAL_PROXY_TOKEN_ID and MODAL_PROXY_TOKEN_SECRET" \
+    "in the run's --env-file, and the model in --model" >&2
+  exit 2
+fi
+
+# The endpoint's API key: the token's id and secret joined by a period, sent as a bearer token.
+# Kimi reads it from this variable on every request, so it is never written to a file.
+export MODAL_PROXY_TOKEN="$MODAL_PROXY_TOKEN_ID.$MODAL_PROXY_TOKEN_SECRET"
+
+# The effort level (low, medium, high, xhigh, max), from ARX_EFFORT in the run's --env-file, sent
+# as each request's reasoning_effort as it is given. Without one, high, the default Kimi Code gives
+# its own K3. Always named: with none, Kimi sends medium once the conversation holds reasoning.
+effort="${ARX_EFFORT:-high}"
+
+# Modal sends the requests that carry one routing key to the container most likely to have their
+# prompt prefix cached: one key for the run's conversation, kept across its sessions.
+routing_key_file="$HOME/.arx/kimi-routing-key"
+[ -s "$routing_key_file" ] || cat /proc/sys/kernel/random/uuid > "$routing_key_file"
+
+# Web tools are off when the task has no network, as for every agent. With an API key Kimi offers
+# no web search, and FetchURL fetches from the box through the proxy; it is turned off for every
+# agent of the session, subagents too. Should a session call one anyway, it is ended at once.
+offline=0
+disabled=""
+web_tool='"type":"tool\.call",.*"name":"(WebSearch|FetchURL)"'
+if [ "${ARX_NETWORK_MODE:-public}" != "public" ]; then
+  offline=1
+  disabled='"WebSearch", "FetchURL"'
+fi
+
+toml_string() {
+  # $1 as a TOML basic string: backslashes and quotes escaped.
+  local text="${1//\\/\\\\}"
+  printf '"%s"' "${text//\"/\\\"}"
+}
+
+# Kimi's whole configuration, written for every session from the run's environment: one provider
+# (the endpoint) and one model. A model's alias is its name, so the session's record names the
+# model. [tools] comes last, so that a chat can replace it.
+mkdir -p "$kimi_home"
+cat > "$kimi_home/config.toml" <<EOF
+default_model = $(toml_string "$model")
+telemetry = false
+auto_session_title = false
+
+[providers.endpoint]
+type = "openai"
+base_url = $(toml_string "$MODAL_MODEL_API_URL")
+api_key_env = "MODAL_PROXY_TOKEN"
+
+[providers.endpoint.custom_headers]
+Modal-Routing-Affinity-Key = $(toml_string "$(cat "$routing_key_file")")
+
+[models.$(toml_string "$model")]
+provider = "endpoint"
+model = $(toml_string "$model")
+max_context_size = 1048576
+capabilities = ["thinking", "always_thinking", "tool_use", "image_in"]
+
+[thinking]
+effort = $(toml_string "$effort")
+
+[tools]
+disabled = [$disabled]
+EOF
+
+# Kimi's Grep runs ripgrep, which came with the install.
+mkdir -p "$kimi_home/bin"
+ln -sf "$ARX_TOOLS/rg" "$kimi_home/bin/rg"
+
+session_record() {
+  # The main agent's record of the session $1, or nothing when Kimi has no such session.
+  find "$sessions" -mindepth 5 -maxdepth 5 -path "*/$1/agents/main/wire.jsonl" 2> /dev/null \
+    | head -n 1 || true
+}
+
+# After its turn, Kimi's print mode waits for the background tasks it counts as running and lets
+# each one that ends start a turn of its own, for up to 24 days (kimi 2.7.2, print_background_mode
+# "steer"). A task that never ends, or ends without starting a turn, keeps Kimi waiting with
+# nothing left to do; once it has waited GRACE seconds with no work of its own (end_stale_turn),
+# it is ended. Five minutes is well past the seconds Kimi takes to exit after a turn and past its
+# longest pause between retries of a model request (32 s), while each of these counts as work and
+# starts the wait again: a process of Kimi's still running (a background command), a new record
+# anywhere in the session (a subagent's or a task's output too), and an open connection (a model
+# request, which writes nothing to the record until its answer comes).
+#
+# An open connection is not always a request: Kimi's HTTP client (undici 7) keeps a finished
+# request's connection, a tunnel through the proxy, open for as long as the endpoint's Keep-Alive
+# header allows, up to 600 s. And a request is cut off after 300 s with no data. So a Kimi that has
+# ended its turn and gone BACKSTOP seconds with no process and no new record is ended whatever
+# connections it holds: 15 minutes is past both, and past any one answer of a model whose records
+# come only when the answer ends. The environment overrides these times only for tests.
+GRACE_SECONDS="${ARX_KIMI_GRACE_SECONDS:-300}"
+BACKSTOP_SECONDS="${ARX_KIMI_BACKSTOP_SECONDS:-900}"
+POLL_SECONDS="${ARX_KIMI_POLL_SECONDS:-15}"
+turn_ended="$HOME/.arx/kimi-turn-ended"
+stale="$HOME/.arx/kimi-stale"
+rm -f "$turn_ended" "$stale"
+
+has_children() {
+  # Whether process $1 has a child that is still running (a zombie is not). A process's state and
+  # parent pid follow its command's name, which is in parentheses and may hold spaces.
+  local stat line rest
+  for stat in /proc/[0-9]*/stat; do
+    { IFS= read -r line < "$stat"; } 2> /dev/null || continue
+    rest=${line##*) }
+    [[ $rest =~ ^([A-Za-z])\ ([0-9]+) ]] || continue
+    [ "${BASH_REMATCH[2]}" = "$1" ] && [ "${BASH_REMATCH[1]}" != Z ] && return 0
+  done
+  return 1
+}
+
+holds_connection() {
+  # Whether process $1 holds an established TCP connection: its sockets (socket:[<inode>] among
+  # its files) against the established ones (state 01) in its network's tables.
+  local fd target inodes=" " fields
+  for fd in /proc/"$1"/fd/*; do
+    target=$(readlink "$fd" 2> /dev/null) || continue
+    [[ $target =~ ^socket:\[([0-9]+)\]$ ]] && inodes+="${BASH_REMATCH[1]} "
+  done
+  [ "$inodes" != " " ] || return 1
+  while read -r -a fields; do
+    [ "${fields[3]:-}" = 01 ] && [[ $inodes == *" ${fields[9]:-none} "* ]] && return 0
+  done < <(cat /proc/"$1"/net/tcp /proc/"$1"/net/tcp6 2> /dev/null)
+  return 1
+}
+
+end_stale_turn() {
+  # Ends Kimi (process $1, the session's records in folder $2) once its turn has ended and it has
+  # gone GRACE_SECONDS with no work of its own, or BACKSTOP_SECONDS with no process or record
+  # however many connections it holds, then kills it if it has not exited 30 seconds later. $stale
+  # tells the session why Kimi ended.
+  local quiet=0 silent=0 seen="$HOME/.arx/kimi-seen" recorded
+  touch "$seen"
+  while sleep "$POLL_SECONDS" && kill -0 "$1" 2> /dev/null; do
+    touch "$seen.next"
+    recorded=$(find "$2" -newer "$seen" -print -quit 2> /dev/null || true)
+    mv -f "$seen.next" "$seen"
+    if [ ! -e "$turn_ended" ] || has_children "$1" || [ -n "$recorded" ]; then
+      quiet=0
+      silent=0
+      continue
+    fi
+    silent=$((silent + POLL_SECONDS))
+    if holds_connection "$1"; then
+      quiet=0
+    else
+      quiet=$((quiet + POLL_SECONDS))
+    fi
+
+    if [ "$quiet" -ge "$GRACE_SECONDS" ]; then
+      echo "Kimi ended its turn but did not exit, and ran no command, wrote no record and made" \
+        "no model request for $quiet s" > "$stale"
+    elif [ "$silent" -ge "$BACKSTOP_SECONDS" ]; then
+      echo "Kimi ended its turn but did not exit, and ran no command and wrote no record for" \
+        "$silent s; the connection it held brought nothing" > "$stale"
+    else
+      continue
+    fi
+    kill -TERM "$1" 2> /dev/null || return 0
+    for _ in {1..30}; do
+      kill -0 "$1" 2> /dev/null || return 0
+      sleep 1
+    done
+    kill -KILL "$1" 2> /dev/null || true
+    return 0
+  done
+}
+
+flags=(--output-format stream-json)
+case "${1:-}" in
+  start)
+    # Kimi names a session itself; the one this session starts is the record that appears after
+    # this marker, and its id is kept for `continue`.
+    rm -f "$session_file"
+    marker="$HOME/.arx/kimi-start"
+    touch "$marker"
+    record=""
+    ;;
+  continue)
+    id=$(cat "$session_file" 2> /dev/null) || exit 79
+    record=$(session_record "$id")
+    [ -n "$record" ] || exit 79
+    flags+=(--session "$id")
+    ;;
+  *)
+    echo "usage: session start|continue" >&2
+    exit 2
+    ;;
+esac
+
+offset=0
+[ -n "$record" ] && offset=$(stat -c %s "$record")
+
+# A prompt (-p) runs with no approval prompts; the container is the sandbox. Its stream-json is
+# not the transcript, which is the record.
+"$ARX_TOOLS/kimi" "${flags[@]}" --prompt "$prompt" < /dev/null > /dev/null &
+kimi=$!
+
+# A stop (the budget running out, `arx pause`) reaches Kimi too.
+trap 'kill -TERM "$kimi" 2> /dev/null' TERM INT
+
+# A new session's record appears once Kimi has started it.
+while [ -z "$record" ] && kill -0 "$kimi" 2> /dev/null; do
+  sleep 1
+  record=$(find "$sessions" -mindepth 5 -maxdepth 5 -path '*/agents/main/wire.jsonl' \
+    -newer "$marker" 2> /dev/null | head -n 1 || true)
+done
+if [ -n "$record" ] && [ ! -s "$session_file" ]; then
+  basename "$(dirname "$(dirname "$(dirname "$record")")")" > "$session_file"
+fi
+
+# The record, read line by line from where this session began until Kimi has exited, so a web tool
+# is caught as it is called. The main agent's turn has ended from its turn.ended until its next
+# turn begins (a prompt, or a step of a turn a background task started).
+called=""
+watcher=""
+if [ -n "$record" ]; then
+  session_dir=$(dirname "$(dirname "$(dirname "$record")")")
+  end_stale_turn "$kimi" "$session_dir" > /dev/null 2>&1 &
+  watcher=$!
+  turn_end='^\{"type":"turn\.ended","agentId":"main"'
+  turn_start='^\{"type":"turn\.prompt"|"event":\{"type":"step\.begin"'
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line"
+    if [ "$offline" = 1 ] && [ -z "$called" ] && [[ $line =~ $web_tool ]]; then
+      called=${BASH_REMATCH[1]}
+      kill -TERM "$kimi" 2> /dev/null || true
+    fi
+    if [[ $line =~ $turn_end ]]; then
+      : > "$turn_ended"
+    elif [[ $line =~ $turn_start ]]; then
+      rm -f "$turn_ended"
+    fi
+  done < <(tail -c +$((offset + 1)) --pid="$kimi" -f "$record")
+fi
+
+code=0
+wait "$kimi" || code=$?
+
+# A stop interrupts the wait above; wait again for Kimi itself to end.
+if kill -0 "$kimi" 2> /dev/null; then
+  code=0
+  wait "$kimi" || code=$?
+fi
+[ -z "$watcher" ] || kill "$watcher" 2> /dev/null || true
+
+if [ -n "$called" ]; then
+  echo "arx ended the session: it called $called, a web tool this task does not allow" >&2
+  exit 77
+fi
+if [ -s "$stale" ]; then
+  echo "arx ended the session: $(cat "$stale")" >&2
+  exit 0
+fi
+exit "$code"

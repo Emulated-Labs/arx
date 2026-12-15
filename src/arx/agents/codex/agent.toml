@@ -1,0 +1,11 @@
+# OpenAI's Codex CLI, signed in with a ChatGPT plan (`arx login codex <name>`) or an OpenAI API key
+# in OPENAI_API_KEY (or CODEX_API_KEY).
+title = "Codex"
+# What Codex reached under a ChatGPT sign-in, from arx's proxy log (2026-10-24, Codex 0.154.0), and
+# the API it uses with an API key.
+hosts = ["chatgpt.com", "ab.chatgpt.com", "api.openai.com"]
+transcript = "codex"
+credential = "codex"
+sessions = [".codex"]
+api_key_env = ["OPENAI_API_KEY", "CODEX_API_KEY"]
+secrets = [".codex/auth.json"]

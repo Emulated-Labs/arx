@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# End the run early, before the time runs out.
+#
+#   finish [--note "why"]
+#
+# Nothing stops at once. Finish what you are doing, then end your session, and the run ends there
+# instead of continuing. Your submissions and your choice stay as they are.
+set -euo pipefail
+
+note=""
+case "${1:-}" in
+  --note) note="${2:-}" ;;
+  "") ;;
+  -h | --help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) echo "usage: finish [--note \"why\"]" >&2; exit 2 ;;
+esac
+
+mkdir -p /arx/home/.arx
+printf '%s\n' "$note" > /arx/home/.arx/finish
+echo "The run will finish when this session ends. End your session now."

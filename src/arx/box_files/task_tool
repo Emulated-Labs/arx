@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""One of the task's tools (task.toml [[tools]]), on the agent's PATH under its own name.
+
+    <tool> [--<option> <value> ...] [--notes "..."] [--no-wait]    call it on the artifacts now
+    <tool> --list                                                   its earlier calls in this run
+    <tool> --show <id>                                              one call's full result again
+    <tool> --wait <id>                                              wait for a call's result
+
+An `evaluate` tool grades the artifacts as they are on disk, the way `submit` would send them, with
+the task's own grader, and shows the result as a grade is shown; it is never a submission and never
+counts toward the run's result. The same files with the same options return the earlier result
+without spending a call: the snapshot is the same tar `submit` makes, compressed without a
+timestamp so that unchanged files give the same bytes. Standard library only; the judge calls are
+`submit`'s.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import ModuleType
+
+TOOLS = {spec["name"]: spec for spec in json.loads(os.environ.get("ARX_TASK_TOOLS", "[]"))}
+DONE = ("scored", "invalid", "failed")
+
+
+def load_submit() -> ModuleType:
+    """arx's submit, next to this file, as a module: its snapshot and judge calls are shared."""
+    path = Path(__file__).resolve().parent / "submit"
+    loader = importlib.machinery.SourceFileLoader("arx_submit", str(path))
+    spec = importlib.util.spec_from_loader("arx_submit", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def snapshot(submit: ModuleType) -> bytes:
+    """The artifacts as `submit` packs them (the same paths and excludes, and the same tolerance of
+    files that change while read), gzipped with no timestamp in the header, so the same files
+    always give the same bytes and an identical call is recognised."""
+    paths = [artifact["source"].rstrip("/").lstrip("/") for artifact in submit.ARTIFACTS]
+    excludes = [
+        f"--exclude={pattern}"
+        for artifact in submit.ARTIFACTS
+        for pattern in artifact.get("exclude", [])
+    ]
+    for artifact in submit.ARTIFACTS:
+        if not os.path.exists(artifact["source"].rstrip("/")):
+            sys.exit(f"artifact {artifact['source']} does not exist")
+    with tempfile.TemporaryDirectory() as scratch:
+        archive = os.path.join(scratch, "snapshot.tar")
+
+        # As `submit` packs: a file with several names goes in as a file under each.
+        command = ["tar", "-cf", archive, "--hard-dereference", "-C", "/", *excludes, *paths]
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode != 0 and not submit.only_files_changed(result):
+            sys.exit(f"could not snapshot the artifacts: {result.stderr.strip()[-1000:]}")
+        compressed = archive + ".gz"
+        with open(archive, "rb") as source, open(compressed, "wb") as raw:
+            with gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=6, mtime=0) as target:
+                shutil.copyfileobj(source, target, 1 << 20)
+        with open(compressed, "rb") as handle:
+            return handle.read()
+
+
+def describe(call: dict) -> str:
+    params = call.get("params", {}).items()
+    options = " ".join(f"--{key.replace('_', '-')} {value}" for key, value in params)
+    text = f"{call['id']}  {call['status']:8s}"
+    if call.get("public") is not None:
+        text += f" public={call['public']}"
+    if options:
+        text += f"  ({options})"
+    if call.get("error"):
+        text += f"  ({call['error']})"
+    shown = call.get("shown") or {}
+    if shown:
+        text += "\n    " + "  ".join(f"{key}={value:g}" for key, value in shown.items())
+    return text
+
+
+def wait(submit: ModuleType, name: str, call_id: str, timeout_sec: int) -> None:
+    """Poll a call until its result is in or `timeout_sec` has passed, then print it."""
+    deadline = time.time() + timeout_sec
+    call = submit.request("GET", f"/tools/calls/{call_id}", {})
+    while call["status"] not in DONE and time.time() < deadline:
+        time.sleep(10)
+        call = submit.request("GET", f"/tools/calls/{call_id}", {})
+    print(describe(call))
+    if call.get("shown_text"):
+        print()
+        print(call["shown_text"].rstrip())
+    if call["status"] not in DONE:
+        print(f"still {call['status']}; `{name} --wait {call_id}` waits again")
+
+
+def main() -> None:
+    if len(sys.argv) < 2 or sys.argv[1] not in TOOLS:
+        sys.exit(f"usage: task_tool <tool> ...; this task's tools: {', '.join(TOOLS) or 'none'}")
+    name, arguments = sys.argv[1], sys.argv[2:]
+    spec = TOOLS[name]
+
+    parser = argparse.ArgumentParser(prog=name, description=spec["description"])
+    for param in spec["params"]:
+        flag = "--" + param["name"].replace("_", "-")
+        default = param["default"]
+        detail = param["type"] + (f", default {default}" if default is not None else "")
+        about = param["description"] or param["name"]
+        parser.add_argument(flag, dest=param["name"], help=f"{about} ({detail})")
+    parser.add_argument("--notes", default="", help="a note kept with this call")
+    parser.add_argument("--no-wait", action="store_true", help="return once the judge has it")
+    parser.add_argument("--list", action="store_true", help="this tool's earlier calls")
+    parser.add_argument("--show", metavar="ID", help="one call's full result again")
+    parser.add_argument("--wait", metavar="ID", help="wait for a call's result")
+    parser.add_argument("--timeout", type=int, default=3600, help="seconds to wait for a result")
+    args = parser.parse_args(arguments)
+
+    submit = load_submit()
+    if args.list:
+        calls = submit.request("GET", f"/tools/{name}/calls", {})["calls"]
+        print("\n".join(describe(call) for call in calls) or f"no {name} calls yet")
+        return
+    if args.show:
+        call = submit.request("GET", f"/tools/calls/{args.show}", {})
+        print(describe(call))
+        print()
+        print((call.get("shown_text") or "(no report for this call)").rstrip())
+        return
+    if args.wait:
+        wait(submit, name, args.wait, args.timeout)
+        return
+
+    options = {
+        param["name"]: getattr(args, param["name"])
+        for param in spec["params"]
+        if getattr(args, param["name"]) is not None
+    }
+    body = snapshot(submit)
+    call = submit.request(
+        "POST",
+        f"/tools/{name}",
+        {"params": json.dumps(options), "notes": args.notes},
+        body,
+    )
+    if call.get("duplicate"):
+        print(f"the same files and options as {call['id']}; its result, no call spent")
+        print(describe(call))
+        if call.get("shown_text"):
+            print()
+            print(call["shown_text"].rstrip())
+        return
+    left = f", {call['calls_left']} calls left" if "calls_left" in call else ""
+    print(f"{call['id']} sent ({len(body) / 1e6:.1f} MB), {call['status']}{left}")
+    if not args.no_wait:
+        wait(submit, name, call["id"], args.timeout)
+
+
+if __name__ == "__main__":
+    main()

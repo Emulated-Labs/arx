@@ -1,0 +1,17 @@
+# Claude Code, signed in with a Claude subscription token (`claude setup-token`) in
+# CLAUDE_CODE_OAUTH_TOKEN, or an API key in ANTHROPIC_API_KEY.
+title = "Claude Code"
+hosts = ["api.anthropic.com"]
+transcript = "claude"
+credential = "claude"
+sessions = [".claude/projects", ".claude.json"]
+api_key_env = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
+# Another Anthropic-compatible endpoint, set in --env-file with ANTHROPIC_API_KEY for its key.
+base_url_env = ["ANTHROPIC_BASE_URL"]
+secrets = [".arx/claude-token"]
+
+[env]
+DISABLE_AUTOUPDATER = "1"
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
+# Lets --dangerously-skip-permissions run when a task's agent user is root.
+IS_SANDBOX = "1"

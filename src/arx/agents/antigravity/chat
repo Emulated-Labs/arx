@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Reopen the run's Antigravity conversation interactively with every tool off: `chat new
+# "<opening>"` opens it with the opening as its first message, `chat continue` opens it again. The
+# chat's home holds a copy of the run's conversation, so the run's own is never written to.
+set -euo pipefail
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+adapter=$(dirname "$0")
+conversation=$(cat "$HOME/.arx/agy-session")
+sign_in="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+
+# Words only: rules that deny every action agy knows (commands, file reads and writes, URLs, MCP),
+# which hold whatever tools the model is offered, and a main agent with an empty tool list, which
+# also leaves out web search (agy still offers its core file and shell tools, which the rules
+# deny). The chat's working directory is trusted up front, so agy does not stop to ask.
+mkdir -p "$HOME/.gemini/config/agents/arx-chat"
+cp "$adapter/chat-agent.md" "$HOME/.gemini/config/agents/arx-chat/agent.md"
+settings="$HOME/.arx/chat-settings.json"
+denied='"command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","mcp(*)"'
+
+# Without a Google sign-in, a Gemini API key from the shell, as in a run.
+provider=""
+if [ -n "${GEMINI_API_KEY:-}" ] && [ ! -f "$sign_in" ]; then
+  provider='"modelProvider":"gemini",'
+fi
+printf '{%s"trustedWorkspaces":["%s"],"permissions":{"deny":[%s]}}\n' "$provider" "$PWD" "$denied" \
+  > "$settings"
+
+flags=(--agent arx-chat --settings "$settings" --conversation "$conversation")
+[ -n "${ARX_MODEL:-}" ] && flags+=(--model "$ARX_MODEL")
+
+case "${1:-}" in
+  new) exec "$ARX_TOOLS/agy" "${flags[@]}" --prompt-interactive="$2" ;;
+  continue) exec "$ARX_TOOLS/agy" "${flags[@]}" ;;
+  *) echo "usage: chat new <opening> | chat continue" >&2; exit 2 ;;
+esac

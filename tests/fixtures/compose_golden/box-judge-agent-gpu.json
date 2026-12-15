@@ -1,0 +1,175 @@
+{
+  "name": "fixture-answer-0101-0000-abcd",
+  "services": {
+    "main": {
+      "image": "arx-fixture-answer-environment:abc",
+      "container_name": "fixture-answer-0101-0000-abcd-main",
+      "user": "root",
+      "entrypoint": [
+        "bash",
+        "/arx/bin/supervise.sh"
+      ],
+      "command": [],
+      "environment": {
+        "ARX_RUN": "fixture-answer-0101-0000-abcd",
+        "ARX_AGENT": "a1",
+        "ARX_AGENT_KIND": "claude-code",
+        "ARX_MODEL": "",
+        "ARX_AGENT_USER": "agent",
+        "ARX_WORKDIR": "",
+        "ARX_TOOLS": "/arx/tools",
+        "ARX_NETWORK_MODE": "no-network",
+        "ARX_JUDGE_URL": "http://judge:8000",
+        "ARX_ARTIFACTS": "[{\"source\": \"/app/work/\", \"exclude\": [\"*.tmp\"]}]",
+        "ARX_TASK_TOOLS": "[]",
+        "ARX_COMPRESS": "1",
+        "ARX_MAX_PARALLEL": "1",
+        "ARX_FINAL": "best-public",
+        "ARX_JUDGE_LOCATION": "box",
+        "ARX_SUBMIT_AT_END": "0",
+        "HTTPS_PROXY": "http://proxy:3128",
+        "HTTP_PROXY": "http://proxy:3128",
+        "https_proxy": "http://proxy:3128",
+        "http_proxy": "http://proxy:3128",
+        "NO_PROXY": "judge,localhost,127.0.0.1",
+        "no_proxy": "judge,localhost,127.0.0.1"
+      },
+      "env_file": [
+        "/srv/arx/runs/r/secrets.env"
+      ],
+      "volumes": [
+        "/srv/arx/runs/r/bin:/arx/bin:ro",
+        "/srv/arx/runs/r/state:/arx/state",
+        "/srv/arx/runs/r/logs:/arx/logs",
+        "/srv/arx/runs/r/home:/arx/home",
+        "/srv/arx/runs/r/secrets:/arx/secrets",
+        "/srv/arx/runs/r/bin/clock:/usr/local/bin/clock:ro",
+        "/srv/arx/runs/r/bin/submit:/usr/local/bin/submit:ro",
+        "/srv/arx/runs/r/bin/choose:/usr/local/bin/choose:ro",
+        "/srv/arx/runs/r/bin/finish:/usr/local/bin/finish:ro"
+      ],
+      "networks": [
+        "default"
+      ],
+      "restart": "unless-stopped",
+      "stop_grace_period": "30s",
+      "shm_size": "256m",
+      "deploy": {
+        "resources": {
+          "limits": {
+            "cpus": "1",
+            "memory": "1024m"
+          },
+          "reservations": {
+            "devices": [
+              {
+                "driver": "nvidia",
+                "device_ids": [
+                  "0",
+                  "1"
+                ],
+                "capabilities": [
+                  "gpu"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "depends_on": {
+        "proxy": {
+          "condition": "service_healthy"
+        },
+        "judge": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "proxy": {
+      "image": "python:3.12-slim",
+      "container_name": "fixture-answer-0101-0000-abcd-proxy",
+      "command": [
+        "python",
+        "-u",
+        "/arx/proxy.py",
+        "--port",
+        "3128",
+        "--allow",
+        "api.anthropic.com"
+      ],
+      "volumes": [
+        "/srv/arx/runs/r/bin/proxy.py:/arx/proxy.py:ro"
+      ],
+      "networks": [
+        "default",
+        "outside"
+      ],
+      "restart": "unless-stopped",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import socket; socket.create_connection(('localhost', 3128), 2).close()"
+        ],
+        "interval": "1s",
+        "timeout": "3s",
+        "retries": 30
+      }
+    },
+    "judge": {
+      "image": "arx-judge:x",
+      "container_name": "fixture-answer-0101-0000-abcd-judge",
+      "environment": {
+        "ARX_JUDGE_STATE": "/srv/arx/runs/r/judge/state",
+        "ARX_JUDGE_PUBLIC_KEY": "public",
+        "ARX_JUDGE_SCORED": "1",
+        "ARX_JUDGE_SHOWN_KEYS": "[]",
+        "ARX_JUDGE_MAX_PARALLEL": "1",
+        "ARX_JUDGE_MAX_TOTAL": "0",
+        "ARX_JUDGE_MAX_GRADES": "0",
+        "ARX_JUDGE_SHOWN_FILE": "",
+        "ARX_GRADE_TIMEOUT_SEC": "120",
+        "ARX_GRADER_IMAGE": "arx-fixture-answer-environment:abc",
+        "ARX_GRADE_SCRIPT": "/srv/arx/runs/r/judge/grade.sh",
+        "ARX_GRADER_GPUS": "",
+        "ARX_GRADER_CPUS": "1",
+        "ARX_GRADER_MEMORY_MB": "1024",
+        "ARX_GRADER_USER": "",
+        "ARX_VERIFIER_ENV": "{\"TARGET\": \"42\", \"ARX_ARTIFACT_PATHS\": \"app/work\", \"ARX_MAX_UNPACKED_BYTES\": \"17179869184\"}",
+        "ARX_GRADER_MOUNTS": "[]",
+        "ARX_TESTS_DIR": "/srv/arx/tasks/t/tests",
+        "ARX_JUDGE_TOOLS": "[]",
+        "ARX_JUDGE_MAX_SUBMISSION_GB": "1.0"
+      },
+      "env_file": [
+        "/srv/arx/runs/r/judge/judge.env"
+      ],
+      "volumes": [
+        "/var/run/docker.sock:/var/run/docker.sock",
+        "/srv/arx/runs/r/judge:/srv/arx/runs/r/judge"
+      ],
+      "networks": [
+        "default"
+      ],
+      "restart": "unless-stopped",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+        ],
+        "interval": "2s",
+        "start_period": "30s",
+        "retries": 30
+      }
+    }
+  },
+  "networks": {
+    "default": {
+      "internal": true
+    },
+    "outside": {}
+  }
+}

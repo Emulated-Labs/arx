@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# One headless Grok session: `session start` reads the instruction on stdin, `session continue`
+# resumes this run's session with the message on stdin. Whole messages go to stdout as JSON lines
+# in the Messages API's stream format. Exits 79 when there is no session to continue.
+set -euo pipefail
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+mkdir -p "$HOME/.arx"
+prompt="$HOME/.arx/prompt.md"
+cat > "$prompt"
+session_file="$HOME/.arx/grok-session"
+
+flags=(--prompt-file "$prompt" --output-format streaming-messages-json --always-approve)
+[ -n "${ARX_MODEL:-}" ] && flags+=(--model "$ARX_MODEL")
+
+# Web and X search run on xAI's servers, past the run's proxy: off when the task has no network.
+# --disable-web-search leaves X search on; GROK_BACKEND_SEARCH=0 takes it away.
+if [ "${ARX_NETWORK_MODE:-public}" != "public" ]; then
+  flags+=(--disable-web-search)
+  export GROK_BACKEND_SEARCH=0
+fi
+
+# A headless Grok waits only 10 minutes for the background work it started (a long training job,
+# say) before it stops that work and exits. Wait as long as the run has left instead: Grok wakes
+# the agent with the work's result, and the budget still ends the session.
+[ -n "${ARX_SECONDS_LEFT:-}" ] && flags+=(--background-wait-timeout "$ARX_SECONDS_LEFT")
+
+case "${1:-}" in
+  start)
+    # A session id of our own, so `continue` resumes exactly this session.
+    id=$(cat /proc/sys/kernel/random/uuid)
+    printf '%s\n' "$id" > "$session_file"
+    exec "$ARX_TOOLS/grok" --session-id "$id" "${flags[@]}"
+    ;;
+  continue)
+    id=$(cat "$session_file" 2> /dev/null) || exit 79
+
+    # Grok keeps a session in sessions/<working directory>/<id>/.
+    find "$HOME/.grok/sessions" -mindepth 2 -maxdepth 2 -type d -name "$id" 2> /dev/null \
+      | grep -q . || exit 79
+    exec "$ARX_TOOLS/grok" --resume "$id" "${flags[@]}"
+    ;;
+  *)
+    echo "usage: session start|continue" >&2
+    exit 2
+    ;;
+esac

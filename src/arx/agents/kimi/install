@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Moonshot's Kimi Code CLI, pinned: the Linux build from its GitHub release, checked against the
+# sha256 the release lists. ripgrep comes with it for Kimi's Grep tool, checked against the sha256
+# Kimi Code itself pins for the same files: Kimi would otherwise download it from Moonshot's CDN on
+# first use, which a run's proxy refuses.
+set -euo pipefail
+VERSION=2.7.2
+RELEASES=https://github.com/MoonshotAI/kimi-code/releases/download
+RIPGREP_VERSION=15.0.0
+RIPGREP_RELEASES=https://github.com/BurntSushi/ripgrep/releases/download
+
+# The release's tag, @moonshot-ai/kimi-code@<version>, as it reads in a URL.
+tag="%40moonshot-ai%2Fkimi-code%40$VERSION"
+
+case "$(uname -m)" in
+  x86_64 | amd64)
+    platform=linux-x64
+    sha256=a5581d27e084296179eb61a618cd4e5f14921e987035ed8c854a12f034d52227
+    ripgrep=x86_64-unknown-linux-musl
+    ripgrep_sha256=253ad0fd5fef0d64cba56c70dccdacc1916d4ed70ad057cc525fcdb0c3bbd2a7
+    ;;
+  aarch64 | arm64)
+    platform=linux-arm64
+    sha256=b8854bf3cbab9bae89e46d1d7468c88c1c6f2ead9b6f193b2e36e14197497947
+    ripgrep=aarch64-unknown-linux-gnu
+    ripgrep_sha256=15f8cc2fab12d88491c54d49f38589922a9d6a7353c29b0a0856727bcdf80754
+    ;;
+  *) echo "no Kimi Code build for $(uname -m)" >&2; exit 1 ;;
+esac
+
+apt-get update -qq && apt-get install -y -qq curl ca-certificates > /dev/null
+archive=/tmp/kimi.tar.gz
+curl -fsSL -o "$archive" "$RELEASES/$tag/kimi-code-$platform.tar.gz"
+echo "$sha256  $archive" | sha256sum -c - > /dev/null
+tar -xzf "$archive" -C /tmp kimi
+install -m 755 /tmp/kimi /out/kimi
+
+ripgrep_archive=/tmp/ripgrep.tar.gz
+ripgrep_folder="ripgrep-$RIPGREP_VERSION-$ripgrep"
+curl -fsSL -o "$ripgrep_archive" "$RIPGREP_RELEASES/$RIPGREP_VERSION/$ripgrep_folder.tar.gz"
+echo "$ripgrep_sha256  $ripgrep_archive" | sha256sum -c - > /dev/null
+tar -xzf "$ripgrep_archive" -C /tmp "$ripgrep_folder/rg"
+install -m 755 "/tmp/$ripgrep_folder/rg" /out/rg
+
+KIMI_CODE_NO_AUTO_UPDATE=1 KIMI_DISABLE_TELEMETRY=1 HOME=/tmp /out/kimi --version > /out/VERSION

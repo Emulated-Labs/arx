@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# xAI's Grok CLI, pinned: the static Linux build from x.ai's own download location. xAI publishes
+# no checksums, so these are the builds' sha256 as first downloaded (2026-10-24); a different file
+# fails the install. A CA bundle comes with it for images that have none.
+set -euo pipefail
+VERSION=1.0.70
+
+case "$(uname -m)" in
+  x86_64 | amd64)
+    platform=linux-x86_64
+    sha256=22d281c5964c5444147328096ba2a221f3f0874c6858e27c825656a80f6e58e9
+    ;;
+  aarch64 | arm64)
+    platform=linux-aarch64
+    sha256=3aa36883574b263088e5addffe241f55430e8daaee1a0c4934b02180007a9761
+    ;;
+  *) echo "no Grok build for $(uname -m)" >&2; exit 1 ;;
+esac
+
+apt-get update -qq && apt-get install -y -qq curl ca-certificates > /dev/null
+curl -fsSL -o /out/grok "https://x.ai/cli/grok-$VERSION-$platform"
+echo "$sha256  /out/grok" | sha256sum -c - > /dev/null
+chmod 755 /out/grok
+cp /etc/ssl/certs/ca-certificates.crt /out/ca-certificates.crt
+/out/grok --version > /out/VERSION

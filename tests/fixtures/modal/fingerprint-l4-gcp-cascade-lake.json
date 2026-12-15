@@ -1,0 +1,46 @@
+{
+ "cpu": {
+  "vendor": "GenuineIntel",
+  "family": "6",
+  "model": "85",
+  "stepping": "unknown",
+  "microcode": "",
+  "flags": [
+   "avx2",
+   "avx512_vnni",
+   "avx512f"
+  ],
+  "processors": 3
+ },
+ "nproc": 3,
+ "affinity": 3,
+ "cpu_max": "300000",
+ "memory_max": "17179869184",
+ "memory_total_kb": 16777216,
+ "gpus": [
+  {
+   "name": "NVIDIA L4",
+   "driver_version": "610.57.04",
+   "memory.total": "23034 MiB",
+   "pcie.link.gen.max": "3",
+   "pcie.link.width.max": "16",
+   "pcie.link.gen.current": "3",
+   "pcie.link.width.current": "16",
+   "power.limit": "72.00 W",
+   "vbios_version": "95.04.29.00.07",
+   "ecc.mode.current": "Enabled",
+   "mig.mode.current": "[N/A]",
+   "persistence_mode": "Enabled"
+  }
+ ],
+ "cuda": "13.3",
+ "kernel": "4.19.0-gvisor",
+ "region": "eu-west",
+ "cloud": "GCP",
+ "image_id": "im-0000000000000000000000",
+ "sandbox_id": "sb-0000000000000000000000",
+ "disk_free_gb": 549.8,
+ "shm_gb": 405.2,
+ "single_thread_mops": 5.12,
+ "all_cores_mops": 15.41
+}

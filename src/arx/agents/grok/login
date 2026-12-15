@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Sign in to Grok with its own device-code flow, into this account's home: open the link it
+# prints and enter the code.
+set -euo pipefail
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+"$ARX_TOOLS/grok" login --device-auth

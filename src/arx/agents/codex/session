@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# One headless Codex session: `session start` reads the instruction on stdin, `session continue`
+# resumes this run's session with the message on stdin. JSONL events go to stdout. Exits 79 when
+# there is no session to continue, since `codex exec resume --last` would quietly start a new one.
+set -euo pipefail
+export CODEX_HOME="$HOME/.codex"
+export SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+export PATH="$ARX_TOOLS/codex-path:$PATH"
+
+# An API key from --env-file: `codex exec` signs in with CODEX_API_KEY and ignores OPENAI_API_KEY.
+[ -n "${OPENAI_API_KEY:-}" ] && export CODEX_API_KEY="${CODEX_API_KEY:-$OPENAI_API_KEY}"
+
+# The container is the sandbox, so Codex's own is off, as it is under Harbor.
+flags=(--json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox
+  -c check_for_update_on_startup=false)
+[ -n "${ARX_MODEL:-}" ] && flags+=(--model "$ARX_MODEL")
+
+# Codex takes its reasoning effort only from config, so a run sets it in --env-file
+# (CODEX_REASONING_EFFORT=xhigh), which this script reads, not Codex.
+[ -n "${CODEX_REASONING_EFFORT:-}" ] \
+  && flags+=(-c "model_reasoning_effort=\"$CODEX_REASONING_EFFORT\"")
+
+# Web search runs on OpenAI's servers, past the run's proxy: off when the task has no network.
+[ "${ARX_NETWORK_MODE:-public}" != "public" ] && flags+=(-c 'web_search="disabled"')
+
+case "${1:-}" in
+  start)
+    exec "$ARX_TOOLS/bin/codex" exec "${flags[@]}" -
+    ;;
+  continue)
+    find "$CODEX_HOME/sessions" -name 'rollout-*.jsonl' 2> /dev/null | grep -q . || exit 79
+    exec "$ARX_TOOLS/bin/codex" exec resume --last "${flags[@]}" -
+    ;;
+  *)
+    echo "usage: session start|continue" >&2
+    exit 2
+    ;;
+esac

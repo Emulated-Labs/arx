@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Reopen the run's Codex session interactively with every tool off: `chat new "<opening>"` forks
+# the run's latest session into a new one, `chat continue` carries on the chat. Sessions are named
+# by id, so this works wherever the run's agent worked.
+set -euo pipefail
+export CODEX_HOME="$HOME/.codex" SSL_CERT_FILE="$ARX_TOOLS/ca-certificates.crt"
+
+# A read-only sandbox that never asks, with the shell tools and web search off: words only.
+flags=(-s read-only -a never --disable shell_tool --disable unified_exec
+  -c 'web_search="disabled"' -c check_for_update_on_startup=false)
+[ -n "${ARX_MODEL:-}" ] && flags+=(--model "$ARX_MODEL")
+
+# The chat's working directory is trusted, as Codex records it when asked, so the chat does not
+# stop to ask. This is the chat's own copy of the config.
+if ! grep -qF "[projects.\"$PWD\"]" "$CODEX_HOME/config.toml" 2> /dev/null; then
+  printf '\n[projects."%s"]\ntrust_level = "trusted"\n' "$PWD" >> "$CODEX_HOME/config.toml"
+fi
+
+latest_session() {
+  # The newest session file's id (the uuid that ends its name); after `new`, that is the chat.
+  find "$CODEX_HOME/sessions" -name 'rollout-*.jsonl' -printf '%T@ %f\n' | sort -n | tail -n 1 \
+    | grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+}
+
+case "${1:-}" in
+  new) exec "$ARX_TOOLS/bin/codex" fork "$(latest_session)" "${flags[@]}" "$2" ;;
+  continue) exec "$ARX_TOOLS/bin/codex" resume "$(latest_session)" "${flags[@]}" ;;
+  *) echo "usage: chat new <opening> | chat continue" >&2; exit 2 ;;
+esac

@@ -1,0 +1,9 @@
+# Meta's Muse Code CLI, signed in with a Meta account (`arx login muse <name>`) or a Meta API key
+# in META_API_KEY.
+title = "Muse"
+hosts = ["api.meta.ai"]
+transcript = "muse"
+credential = "muse"
+sessions = [".local/share/muse", ".config/muse", ".arx/muse-session"]
+api_key_env = ["META_API_KEY"]
+secrets = [".config/muse/auth.json"]

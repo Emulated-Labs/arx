@@ -1,0 +1,50 @@
+{
+ "cpu": {
+  "vendor": "GenuineIntel",
+  "family": "6",
+  "model": "143",
+  "stepping": "unknown",
+  "microcode": "",
+  "flags": [
+   "avx2",
+   "avx512_bf16",
+   "avx512_vnni",
+   "avx512f",
+   "sha_ni",
+   "vaes"
+  ],
+  "processors": 12
+ },
+ "nproc": 12,
+ "affinity": 12,
+ "cpu_max": "1200000",
+ "memory_max": "137438953472",
+ "memory_total_kb": 134217728,
+ "gpus": [
+  {
+   "name": "NVIDIA H100 80GB HBM3",
+   "driver_version": "620.70.06",
+   "memory.total": "81559 MiB",
+   "pcie.link.gen.max": "5",
+   "pcie.link.width.max": "16",
+   "pcie.link.gen.current": "5",
+   "pcie.link.width.current": "16",
+   "power.limit": "700.00 W",
+   "vbios_version": "96.00.DA.00.1D",
+   "ecc.mode.current": "Enabled",
+   "mig.mode.current": "Disabled",
+   "persistence_mode": "Enabled"
+  }
+ ],
+ "cuda": "13.5",
+ "kernel": "4.19.0-gvisor",
+ "region": "us-east",
+ "cloud": "OCI",
+ "image_id": "im-0000000000000000000000",
+ "sandbox_id": "sb-0000000000000000000000",
+ "disk_free_gb": 549.8,
+ "shm_gb": 2163.9,
+ "hashes": {},
+ "single_thread_mops": 8.48,
+ "all_cores_mops": 101.42
+}

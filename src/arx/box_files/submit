@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""The agent's submit command: snapshot the task's artifacts, send them to the judge, and show the
+grades. Its --help (help_text) is what the agent reads about submitting, written from the run's own
+settings. Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+JUDGE_URL = os.environ["ARX_JUDGE_URL"].rstrip("/")
+TOKEN = os.environ["ARX_JUDGE_TOKEN"]
+RUN = os.environ["ARX_RUN"]
+AGENT = os.environ.get("ARX_AGENT", "a1")
+ARTIFACTS = json.loads(os.environ["ARX_ARTIFACTS"])
+COMPRESS = os.environ.get("ARX_COMPRESS", "1") != "0"
+SINGLE_REQUEST_BYTES = 256 * 1024 * 1024
+PART_BYTES = 256 * 1024 * 1024
+DONE = ("scored", "invalid", "failed", "cancelled")
+RETRIES = 18
+
+
+def request(
+    method: str,
+    path: str,
+    params: dict[str, str | int],
+    body: bytes | None = None,
+) -> dict:
+    """One call to the judge. An unreachable judge (starting up, restarting) is retried for a
+    few minutes; a refusal is final."""
+    query = urllib.parse.urlencode({"run": RUN, "agent": AGENT, **params})
+    headers = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/octet-stream"}
+    url = f"{JUDGE_URL}{path}?{query}"
+    for attempt in range(RETRIES):
+        judge_request = urllib.request.Request(url, data=body, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(judge_request, timeout=600) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode(errors="replace")[:500]
+            sys.exit(f"the judge refused: {error.code} {detail}")
+        except (urllib.error.URLError, ConnectionError) as error:
+            if attempt == RETRIES - 1:
+                sys.exit(f"could not reach the judge: {getattr(error, 'reason', error)}")
+            time.sleep(10)
+    raise AssertionError("unreachable")
+
+
+def snapshot() -> bytes:
+    """The snapshot's bytes (small snapshots, and task_tool)."""
+    path = snapshot_file()
+    try:
+        return path.read_bytes()
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def snapshot_file(missing_ok: bool = False) -> Path:
+    """A tar of every artifact path, relative to /, with the task's excludes applied, in a file of
+    its own (the caller removes it). Gzipped unless the task sends what does not compress
+    (ARX_COMPRESS=0, model weights). With `missing_ok` (the end-of-run submit) an artifact that
+    does not exist is left out, so the run is still graded, if need be on an empty tar."""
+    paths = []
+    excludes = []
+    for artifact in ARTIFACTS:
+        source = artifact["source"].rstrip("/")
+        if not os.path.exists(source):
+            if missing_ok:
+                print(f"note: artifact {source} does not exist and is left out")
+                continue
+            sys.exit(f"artifact {source} does not exist")
+        paths.append(source.lstrip("/"))
+        excludes += [f"--exclude={pattern}" for pattern in artifact.get("exclude", [])]
+
+    # gzip puts the time in its header, so unchanged files still give new bytes and the judge's
+    # duplicate check rarely matches: identical code is graded again. Known and accepted
+    # (2026-11-03); task tools compress without a timestamp (task_tool).
+    descriptor, name = tempfile.mkstemp(suffix=".tar.gz" if COMPRESS else ".tar")
+    os.close(descriptor)
+    archive = Path(name)
+    members = paths or ["-T", "/dev/null"]
+
+    # A file with several names is packed as a file under each: the judge refuses a snapshot that
+    # holds a hard link, since one can name a file of the grading image.
+    create = "-czf" if COMPRESS else "-cf"
+    options = ["--hard-dereference", "-C", "/", *excludes]
+    command = ["tar", create, str(archive), *options, *members]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0 and not only_files_changed(result):
+        archive.unlink(missing_ok=True)
+        sys.exit(f"could not snapshot the artifacts: {result.stderr.strip()[-1000:]}")
+    if result.returncode != 0:
+        print("note: some files changed while they were packed (a log or checkpoint being")
+        print("written); they were sent as they were read:")
+        print("  " + "\n  ".join(result.stderr.strip().splitlines()[:5]))
+    return archive
+
+
+def send(archive: Path, params: dict[str, str]) -> dict:
+    """POST the snapshot to /submit: in the body when small, else in parts through /uploads, each
+    well within a web endpoint's time limit, with the sha256 the judge matches repeats on."""
+    size = archive.stat().st_size
+    if size <= SINGLE_REQUEST_BYTES:
+        return request("POST", "/submit", params, archive.read_bytes())
+    upload = request("POST", "/uploads", {})["upload"]
+    digest = hashlib.sha256()
+    with open(archive, "rb") as handle:
+        for part in range(size // PART_BYTES + 1):
+            chunk = handle.read(PART_BYTES)
+            if not chunk:
+                break
+            digest.update(chunk)
+            request("POST", f"/uploads/{upload}", {"part": part}, chunk)
+            done = min((part + 1) * PART_BYTES, size) / 1e9
+            print(f"  sent part {part + 1} ({done:.1f} of {size / 1e9:.1f} GB)")
+    return request("POST", "/submit", {**params, "upload": upload, "sha256": digest.hexdigest()})
+
+
+def only_files_changed(result: subprocess.CompletedProcess[str]) -> bool:
+    """Whether GNU tar's exit status 1 was only for files written or removed while it read them:
+    the archive is complete, each such file as tar read it. Any other message is a real failure."""
+    lines = [line for line in result.stderr.splitlines() if line.strip()]
+    changed = ("file changed as we read it", "File removed before we read it", "file shrank by")
+    if result.returncode != 1 or not lines:
+        return False
+    return all(any(text in line for text in changed) for line in lines)
+
+
+# Which submission is the run's result, by [judge] final, as --help says it.
+RESULTS = {
+    "best-public": "Your submission with the best public score is the result of the run.",
+    "best-private": (
+        "Your submission with the best private score is the result of the run, so a worse "
+        "submission never costs you anything."
+    ),
+    "designated": (
+        "The submission you choose is the result of the run (see choose --help). If you never "
+        "choose, your submission with the best public score counts."
+    ),
+    "last": "Your last submission is the result of the run.",
+}
+
+
+def help_text() -> str:
+    """What submit --help tells the agent, with this run's paths, grade limit and result rule."""
+    paths = [artifact["source"] for artifact in ARTIFACTS]
+    named = paths[0] if len(paths) == 1 else ", ".join(paths[:-1]) + " and " + paths[-1]
+    state = "it is" if len(paths) == 1 else "they are"
+    parallel = os.environ.get("ARX_MAX_PARALLEL", "1")
+    final = os.environ.get("ARX_FINAL", "best-public")
+    result = RESULTS.get(final, "")
+
+    # A box judge grades in its own container on this machine, a Modal judge on another one.
+    where = "in a separate container on this machine"
+    if os.environ.get("ARX_JUDGE_LOCATION", "modal") != "box":
+        where = "on a separate machine"
+
+    # Where no submission is the result, a grade may have no score, only the report.
+    shown = "the grader's report" if final == "none" else "its public score and the grader's report"
+
+    # Without a queue the judge refuses a submission while the run's grading slots are full.
+    how_often = (
+        f"You can submit as often as you like, and up to {parallel} submissions are graded at "
+        "the same time."
+    )
+    if os.environ.get("ARX_QUEUE", "1") == "0":
+        at_once = (
+            "One submission is graded at a time."
+            if parallel == "1"
+            else f"Up to {parallel} submissions are graded at the same time."
+        )
+        how_often = (
+            f"{at_once} A submission sent while every grading place is taken is refused and "
+            "not kept: send it again once a grade has finished."
+        )
+    about = textwrap.fill(
+        f"A submission is a snapshot of {named} as {state} on disk right now. It is graded "
+        f"{where}, and you see {shown}. {how_often} A "
+        f"submission sent before the time runs out is still graded after it. {result}",
+        width=100,
+    )
+    return f"""Send your work to be graded, and look at your grades.
+
+  submit --name <label> [--notes "..."]   send your work now and wait for its grade
+  submit --name <label> --no-wait         send it and return straight away
+  submit --wait <id>                      wait for the grade of a submission sent with --no-wait
+  submit --list                           all your submissions, with their public scores and notes
+  submit --show <id>                      one submission's report and notes again
+  submit --cancel <id>                    stop a grade that is waiting or running, to free its place
+
+{about}"""
+
+
+def describe(record: dict) -> str:
+    score = record.get("public")
+    mark = "*" if record.get("chosen") else " "
+    text = f"{mark}{record['id']}  {record.get('label') or '-':30s} {record['status']:8s}"
+    if score is not None:
+        text += f" public={score}"
+    if record.get("error"):
+        text += f"  ({record['error']})"
+    shown = record.get("shown") or {}
+    if shown:
+        text += "\n    " + "  ".join(f"{key}={value:g}" for key, value in shown.items())
+    notes = " ".join(str(record.get("notes") or "").split())
+    if notes:
+        text += "\n    notes: " + (notes if len(notes) <= 100 else notes[:97] + "...")
+    return text
+
+
+def wait(submission_id: str, timeout_sec: int) -> None:
+    """Poll a submission until its grade is in or `timeout_sec` has passed, then print it."""
+    deadline = time.time() + timeout_sec
+    record = request("GET", f"/submissions/{submission_id}", {})
+    while record["status"] not in DONE and time.time() < deadline:
+        time.sleep(15)
+        record = request("GET", f"/submissions/{submission_id}", {})
+    print(describe(record))
+    if record.get("shown_text"):
+        print()
+        print(record["shown_text"].rstrip())
+
+    # Only where the agent's choice is the result does a grade call for one.
+    if record["status"] in DONE and os.environ.get("ARX_FINAL") == "designated":
+        print("Decide which submission is now your best and run `choose <id>`.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=help_text(),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--name", help="a short label for this submission")
+    parser.add_argument(
+        "--notes",
+        default="",
+        help="a few sentences on what this version changes and why, kept with the submission",
+    )
+    parser.add_argument(
+        "--no-wait",
+        action="store_true",
+        help="return as soon as the submission is sent",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="list your submissions with their scores and notes",
+    )
+    parser.add_argument("--wait", metavar="ID", help="wait for the grade of a submission")
+    parser.add_argument("--show", metavar="ID", help="print a submission's report and notes again")
+    parser.add_argument(
+        "--cancel",
+        metavar="ID",
+        help="stop a grade that is waiting or running; it never gets a score",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=3600,
+        help="seconds to wait for a grade (default 3600)",
+    )
+    parser.add_argument("--missing-ok", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    if args.list:
+        records = request("GET", "/submissions", {})["submissions"]
+        print("\n".join(describe(record) for record in records) or "no submissions yet")
+        return
+    if args.wait:
+        wait(args.wait, args.timeout)
+        return
+    if args.cancel:
+        record = request("POST", f"/submissions/{args.cancel}/cancel", {})
+        print(describe(record))
+        return
+    if args.show:
+        record = request("GET", f"/submissions/{args.show}", {})
+        print(describe(record))
+        if record.get("notes"):
+            print(f"\nnotes: {record['notes']}")
+        print()
+        print((record.get("shown_text") or "(no report for this submission)").rstrip())
+        return
+    if not args.name:
+        parser.error("give --name, --list, --wait, --show or --cancel")
+
+    archive = snapshot_file(missing_ok=args.missing_ok)
+    size_mb = archive.stat().st_size / 1e6
+    try:
+        record = send(archive, {"label": args.name, "notes": args.notes})
+    finally:
+        archive.unlink(missing_ok=True)
+    if record.get("duplicate"):
+        print(f"identical to {record['id']}; not graded again")
+    print(f"{record['id']} sent ({size_mb:.1f} MB), {record['status']}")
+    if not args.no_wait:
+        wait(record["id"], args.timeout)
+
+
+if __name__ == "__main__":
+    main()
